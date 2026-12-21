@@ -1,4 +1,12 @@
-﻿using CloudSix.Source;
+﻿// CloudSix - clouds for Single Player Tarkov
+// Copyright (C) 2026 matsix
+//
+// This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public
+// License version 3 as published by the Free Software Foundation. It is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
+// See LICENSE.txt for the full license, or <https://www.gnu.org/licenses/>.
+
+using CloudSix.Source;
 using EFT.EnvironmentEffect;
 using EFT.Rendering.Clouds;
 using HarmonyLib;
@@ -25,9 +33,11 @@ namespace CloudSix.Patches
         }
     }
     
-    // Hide Tarkov's TOD atmosphere gradient + star dome so our own sky renders in their place. TOD re-enables
-    // both renderers every TOD_Sky.LateUpdate, so we disable them in a POSTFIX of that method (guaranteed to
-    // run after TOD sets them, and before the render). No-op when Custom Sky is off -> vanilla sky returns.
+    // Hide Tarkov's TOD atmosphere gradient dome so our own sky renders in its place (the star dome,
+    // SpaceRenderer, stays: it writes the sky's far depth). By forceRenderingOff, not enabled: TOD sets
+    // enabled = true every TOD_Sky.LateUpdate, and setting it back each frame re-registers the renderer with
+    // Unity twice a frame (with Mip Streaming on, a copy of the texture streamer's whole renderer list).
+    // Shown again when Custom Sky is off or our sky isn't drawing -> vanilla sky returns.
     internal class DisableTodSky : ModulePatch
     {
         protected override MethodBase GetTargetMethod()
@@ -38,17 +48,16 @@ namespace CloudSix.Patches
         [PatchPostfix]
         static void Postfix(TOD_Sky __instance)
         {
-            if (CloudConfig.CustomSky == null || !CloudConfig.CustomSky.Value)
-                return;
-            // Only when OUR sky is actually rendering (clouds up in a raid + LUTs baked). TOD_Sky also runs
-            // in the menu; without this we'd blank the menu backdrop's sky with nothing behind it.
-            if (!SkyAtmosphere.Ready || VolCloudRenderer.lowRenderer == null)
-                return;
             var comp = __instance.Components;
-            if (comp == null)
+            Renderer atmosphere = comp != null ? comp.AtmosphereRenderer : null;
+            if (atmosphere == null)
                 return;
-            if (comp.AtmosphereRenderer != null && comp.AtmosphereRenderer.enabled)
-                comp.AtmosphereRenderer.enabled = false;
+            // Only while OUR sky is actually rendering (clouds up in a raid + LUTs baked). TOD_Sky also runs
+            // in the menu; hiding it there would blank the menu backdrop's sky with nothing behind it.
+            bool hide = CloudConfig.CustomSky != null && CloudConfig.CustomSky.Value &&
+                        SkyAtmosphere.Ready && VolCloudRenderer.lowRenderer != null;
+            if (atmosphere.forceRenderingOff != hide)
+                atmosphere.forceRenderingOff = hide;
         }
     }
 

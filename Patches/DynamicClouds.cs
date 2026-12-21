@@ -1,4 +1,12 @@
-﻿using CloudSix.Source;
+﻿// CloudSix - clouds for Single Player Tarkov
+// Copyright (C) 2026 matsix
+//
+// This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public
+// License version 3 as published by the Free Software Foundation. It is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
+// See LICENSE.txt for the full license, or <https://www.gnu.org/licenses/>.
+
+using CloudSix.Source;
 using EFT;
 using EFT.Rendering.Clouds;
 using EFT.Weather;
@@ -83,10 +91,8 @@ namespace CloudSix.Patches
             float density = CustomCloudController.CoverageToDensity(normalizedCloudiness);
             VolCloudRenderer.lowMaterial.SetFloat("_CloudDensity", density);
 
-            // High/cirrus coverage ramps 0.5 -> 1.0 as the main density goes clear (0.85) -> cloudy (1.35),
-            // then holds full — tied to the same density anchors so it tracks the coverage remap.
-            float highCloudDensity = CustomCloudController.HighCoverageFromDensity(density);
-            VolCloudRenderer.lowMaterial.SetFloat("_HighCloudCoverage", highCloudDensity);
+            // High/cirrus coverage: its own random weather, not the low clouds' (see HighCoverage).
+            VolCloudRenderer.lowMaterial.SetFloat("_HighCloudCoverage", CustomCloudController.HighCoverage());
 
             // Cloud type based on coverage
             float cloudType = normalizedCloudiness;
@@ -168,7 +174,7 @@ namespace CloudSix.Patches
             // Temporal only on the main camera — the optic's frustum is wildly different and would trash
             // the shared history; its clouds stay raw (small picture, brief looks — fine).
             VolCloudRenderer.PopulateCommandBuffer(VolCloudRenderer.mainCloudCommandBuffer, fpsCam, true);
-            VolCloudRenderer.PopulateCommandBuffer(VolCloudRenderer.opticCloudCommandBuffer, opticCam, false);
+            VolCloudRenderer.PopulateOpticCommandBuffer(opticCam);
         }
 
         // The game projects the shadow map onto terrain as the sun light's cookie (CloudController.method_0),

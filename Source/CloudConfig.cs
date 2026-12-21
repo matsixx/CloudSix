@@ -1,4 +1,12 @@
-﻿using BepInEx;
+﻿// CloudSix - clouds for Single Player Tarkov
+// Copyright (C) 2026 matsix
+//
+// This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public
+// License version 3 as published by the Free Software Foundation. It is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
+// See LICENSE.txt for the full license, or <https://www.gnu.org/licenses/>.
+
+using BepInEx;
 using BepInEx.Configuration;
 using CloudSix.Patches;
 using UnityEngine;
@@ -209,7 +217,7 @@ namespace CloudSix.Source
 
         // A config written under a different value is cleared, so players get changed defaults. Bump it ONLY
         // when a default changes; tying it to the plugin version reset everyone's tuning on every release.
-        private const string ConfigFormatVersion = "4.0.4";
+        private const string ConfigFormatVersion = "4.0.5";
 
         public static void Bind(ConfigFile config)
         {
@@ -238,10 +246,10 @@ namespace CloudSix.Source
             // Eye adaptation (only when Disable Eye Adaptation is off)
             EyeStrength = config.Bind("Eye Adaptation", "Adaptation Strength", 0.5f,
                 new ConfigDescription("How much of a brightness difference the eye makes up for. 0 = none (fixed exposure), 1 = fully evens every view out to the same brightness. 0.5 brightens a room that is 4x darker than outdoors by 2x.", new AcceptableValueRange<float>(0f, 1f)));
-            EyeMaxBrighten = config.Bind("Eye Adaptation", "Max Brighten Stops", 0.5f,
+            EyeMaxBrighten = config.Bind("Eye Adaptation", "Max Brighten Stops", 1f,
                 new ConfigDescription("The most the view may brighten in dark places, in stops (1 stop = 2x): 1 = up to twice as bright.", new AcceptableValueRange<float>(0f, 3f)));
             EyeMaxBrightenNight = config.Bind("Eye Adaptation", "Max Brighten At Night", 0f,
-                new ConfigDescription("The same limit when the sun or moon gives little direct light: the limit goes from Max Brighten Stops in full daylight down to this as that light fades - dusk, the early morning before the sun light comes back, night (the moon gives only a little). 0 = those views stay at World Exposure, as dark as the game lights them (they are always darker than daylight, so they would otherwise always brighten).", new AcceptableValueRange<float>(0f, 3f)));
+                new ConfigDescription("The same limit when the sun gives little or no light: the limit goes from Max Brighten Stops in full daylight down to this as the sun's light fades - dusk, the early morning before it comes back, night (moonlight does not count). 0 = those views stay at World Exposure, as dark as the game lights them (they are always darker than daylight, so they would otherwise always brighten).", new AcceptableValueRange<float>(0f, 3f)));
             EyeMaxDarken = config.Bind("Eye Adaptation", "Max Darken Stops", 1f,
                 new ConfigDescription("The most the view may dim when looking at something bright, in stops (1 stop = half).", new AcceptableValueRange<float>(0f, 3f)));
             EyeSkyInfluence = config.Bind("Eye Adaptation", "Sky Influence", 1f,
@@ -520,7 +528,7 @@ namespace CloudSix.Source
                 Adv("Angular diameter of the mod's sun disc.", new AcceptableValueRange<float>(0.2f, 30f)));
             SunDiscBrightness = config.Bind("Cloud Lighting", "Sun Disc Brightness", 8f,
                 Adv("Brightness of the mod's sun disc.", new AcceptableValueRange<float>(0f, 30f)));
-            SunDiscGlow = config.Bind("Cloud Lighting", "Sun Disc Glow", 0.2f,
+            SunDiscGlow = config.Bind("Cloud Lighting", "Sun Disc Glow", 1f,
                 Adv("Soft halo strength around the mod's sun disc.", new AcceptableValueRange<float>(0f, 8f)));
             MoonDiscSize = config.Bind("Cloud Lighting", "Moon Disc Size (deg)", 2.2f,
                 Adv("Angular diameter of the mod's moon disc.", new AcceptableValueRange<float>(0.2f, 30f)));

@@ -1,4 +1,12 @@
-﻿using CloudSix.Patches;
+﻿// CloudSix - clouds for Single Player Tarkov
+// Copyright (C) 2026 matsix
+//
+// This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public
+// License version 3 as published by the Free Software Foundation. It is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
+// See LICENSE.txt for the full license, or <https://www.gnu.org/licenses/>.
+
+using CloudSix.Patches;
 using EFT.Weather;
 using System;
 using System.Collections.Generic;
@@ -273,6 +281,9 @@ namespace CloudSix.Source
         // CLOUDY (n~0.5-0.7) -> cloudy/heavy, RAINY (n~0.85+) -> overcast. Piecewise-linear between anchors;
         // the input breakpoints are placed to match the server's per-preset cloudiness distribution.
         // Replaces the old flat Lerp(0.6,3.3) that mapped the whole CLOUDY band into overcast.
+        private static readonly float[] CoverageBreakpoints = { 0.00f, 0.22f, 0.45f, 0.72f, 1.00f };
+        private static readonly float[] CoverageDensities = new float[5];
+
         public static float CoverageToDensity(float n)
         {
             n = Mathf.Clamp01(n);
@@ -280,15 +291,13 @@ namespace CloudSix.Source
                 return Mathf.Lerp(0.85f, 2.1f, n);   // config not bound yet: sane linear fallback
 
             // Input position of each state, and the density it maps to (same length, ascending inputs).
-            float[] bp = { 0.00f, 0.22f, 0.45f, 0.72f, 1.00f };
-            float[] d =
-            {
-                CloudConfig.ClearDensity.Value,
-                CloudConfig.PartlyDensity.Value,
-                CloudConfig.CloudyDensity.Value,
-                CloudConfig.HeavyDensity.Value,
-                CloudConfig.OvercastDensity.Value,
-            };
+            float[] bp = CoverageBreakpoints;
+            float[] d = CoverageDensities;   // main thread only: filled anew each call
+            d[0] = CloudConfig.ClearDensity.Value;
+            d[1] = CloudConfig.PartlyDensity.Value;
+            d[2] = CloudConfig.CloudyDensity.Value;
+            d[3] = CloudConfig.HeavyDensity.Value;
+            d[4] = CloudConfig.OvercastDensity.Value;
             for (int i = 1; i < bp.Length; i++)
             {
                 if (n <= bp[i])
@@ -297,13 +306,64 @@ namespace CloudSix.Source
             return d[d.Length - 1];
         }
 
-        // High/cirrus layer coverage: ramp 0.5 -> 1.0 as the main density goes clear -> cloudy, then hold
-        // full. Tied to the Clear/Cloudy density anchors so it tracks the same calibration as CoverageToDensity.
-        public static float HighCoverageFromDensity(float density)
+        // High/cirrus layer coverage (the shader shows its noise above 1 - coverage): its own weather, not the low
+        // clouds' - following their density put full cirrus on every cloudy raid. A random amount every
+        // HighCoverageKeyHours of game time, eased from one to the next, skewed light: coverage median ~0.55,
+        // >= 0.9 about 5 % of the time. Taken from the game's date and time, so co-op players (FIKA keeps the
+        // raid clock the same for all) get the same sky without a packet.
+        private const double HighCoverageKeyHours = 2.0;
+        private const float HighCoverageMin = 0.3f;
+        private const float HighCoverageSkew = 1.5f;   // > 1 = light cirrus more often than heavy
+        private static long loggedHighCoverageKey = long.MinValue;
+
+        public static float HighCoverage()
         {
-            float clear = CloudConfig.ClearDensity != null ? CloudConfig.ClearDensity.Value : 0.85f;
-            float cloudy = CloudConfig.CloudyDensity != null ? CloudConfig.CloudyDensity.Value : 1.35f;
-            return Mathf.Lerp(0.5f, 1.0f, Mathf.InverseLerp(clear, cloudy, density));
+            if (!TryGameTime(out DateTime gameTime))
+                return HighCoverageAt(0.5f);
+            double keys = gameTime.Ticks / (double)TimeSpan.TicksPerHour / HighCoverageKeyHours;
+            long key = (long)Math.Floor(keys);
+            float blend = (float)(keys - key);
+            float amount = Mathf.Lerp(RandomUnit(key), RandomUnit(key + 1), blend * blend * (3f - 2f * blend));
+            if (key != loggedHighCoverageKey)
+            {
+                loggedHighCoverageKey = key;
+                var nextKeyTime = new DateTime((long)((key + 1) * HighCoverageKeyHours * TimeSpan.TicksPerHour));
+                Plugin.LogDetail($"[CloudSix] High clouds: coverage {HighCoverageAt(RandomUnit(key)):0.00} -> " +
+                                 $"{HighCoverageAt(RandomUnit(key + 1)):0.00} by {nextKeyTime:HH:mm} game time (now {gameTime:HH:mm})");
+            }
+            return HighCoverageAt(amount);
+        }
+
+        private static float HighCoverageAt(float amount) =>
+            Mathf.Lerp(HighCoverageMin, 1f, Mathf.Pow(Mathf.Clamp01(amount), HighCoverageSkew));
+
+        // The raid's game date and time (the clock the game's own fog runs on), else the sky's.
+        private static bool TryGameTime(out DateTime gameTime)
+        {
+            ITODSky sky = TODSkyProvider.Instance;
+            var clock = sky?.CurrentTime != null ? sky.CurrentTime.GameDateTime : null;
+            if (clock != null)
+            {
+                gameTime = clock.Calculate();
+                return true;
+            }
+            if (sky?.Cycle != null)
+            {
+                gameTime = sky.Cycle.DateTime;
+                return true;
+            }
+            gameTime = default;
+            return false;
+        }
+
+        // 0..1 from an integer, the same on every machine (splitmix64).
+        private static float RandomUnit(long key)
+        {
+            ulong z = unchecked((ulong)key + 0x9E3779B97F4A7C15UL);
+            z = unchecked((z ^ (z >> 30)) * 0xBF58476D1CE4E5B9UL);
+            z = unchecked((z ^ (z >> 27)) * 0x94D049BB133111EBUL);
+            z ^= z >> 31;
+            return (z >> 40) / (float)(1UL << 24);
         }
 
         public static void UpdateMaterial(Material cloudMaterial, float timeOfDay)

@@ -1,3 +1,11 @@
+// CloudSix - clouds for Single Player Tarkov
+// Copyright (C) 2026 matsix
+//
+// This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public
+// License version 3 as published by the Free Software Foundation. It is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
+// See LICENSE.txt for the full license, or <https://www.gnu.org/licenses/>.
+
 using EFT.EnvironmentEffect;
 using EFT.Weather;
 using System;
@@ -41,7 +49,6 @@ namespace CloudSix.Source
         // diagnostic (EyeLog line + one size line): what the mask's depth actually holds
         private static float maskMin, maskMax;
         private static int maskNear, maskNear99, maskFar;
-        private static string meterSizes = "";
 
         private static RenderTexture meterRT, depthRT;
         private static PrismEffects prism;
@@ -60,7 +67,7 @@ namespace CloudSix.Source
         private static int readings, readingsUsed;
         private static float lastReadingTime = -1f;
         private static float meteredLog2, currentStops, lastTarget;
-        private static float sunDegrees, sunlight, maxBrighten;   // this frame's sun height, direct-light share, brighten limit (the log line)
+        private static float sunDegrees, sunlight, maxBrighten;   // this frame's sun height, sunlight share, brighten limit (the log line)
         private static float skyFrac, skyRowsLow, skyRowsHigh;
         private static bool lastHadDepth;
         private static float lastLogTime, firstUpdateTime = -1f;
@@ -153,13 +160,7 @@ namespace CloudSix.Source
                 skyDepthThreshold = 0.02f * nearOverFar;
                 // VR only (flatscreen has no mask, so nothing changes there)
                 maskRequested = cam != null && cam.stereoEnabled;
-                string sizes = $"source {source.width}x{source.height}, depth {depthTex.width}x{depthTex.height}, " +
-                               $"camera {(cam != null ? cam.pixelWidth + "x" + cam.pixelHeight + " rect " + cam.rect : "none")}, stereo {(cam != null && cam.stereoEnabled)}";
-                if (sizes != meterSizes)
-                {
-                    meterSizes = sizes;
-                    if (CloudConfig.EyeLog.Value) Plugin.MyLog.LogInfo("[CloudSix] Eye adaptation meter: " + sizes);
-                }
+                LogMeterSetupOnChange(source, depthTex, cam);
                 if (maskRequested)
                 {
                     if (maskRT == null)
@@ -179,11 +180,60 @@ namespace CloudSix.Source
             requestFailed = false;
             pendingParts = 1 + (depthRequested ? 1 : 0) + (maskRequested ? 1 : 0);
             int g = ++generation;
-            AsyncGPUReadback.Request(meterRT, MeterMip, TextureFormat.RGBAFloat, r => OnColor(r, g));
+            ReadbackAnswers answer = readbackAnswers[g & (ReadbackAnswerSlots - 1)];
+            answer.Generation = g;
+            AsyncGPUReadback.Request(meterRT, MeterMip, TextureFormat.RGBAFloat, answer.Color);
             if (depthRequested)
-                AsyncGPUReadback.Request(depthRT, 0, TextureFormat.RFloat, r => OnDepth(r, g));
+                AsyncGPUReadback.Request(depthRT, 0, TextureFormat.RFloat, answer.Depth);
             if (maskRequested)
-                AsyncGPUReadback.Request(maskRT, 0, TextureFormat.RFloat, r => OnMask(r, g));
+                AsyncGPUReadback.Request(maskRT, 0, TextureFormat.RFloat, answer.Mask);
+        }
+
+        // One reading's three answers, bound once (a lambda per request was three closures a reading). A ring of
+        // them, so an answer that comes after its reading was given up still carries its own, old generation.
+        private const int ReadbackAnswerSlots = 4;   // a power of two
+        private sealed class ReadbackAnswers
+        {
+            public int Generation;
+            public readonly Action<AsyncGPUReadbackRequest> Color, Depth, Mask;
+
+            public ReadbackAnswers()
+            {
+                Color = request => OnColor(request, Generation);
+                Depth = request => OnDepth(request, Generation);
+                Mask = request => OnMask(request, Generation);
+            }
+        }
+        private static readonly ReadbackAnswers[] readbackAnswers =
+            { new ReadbackAnswers(), new ReadbackAnswers(), new ReadbackAnswers(), new ReadbackAnswers() };
+
+        // The meter's input sizes, logged (EyeLog) when they change; compared as numbers, no string a reading.
+        private static int meterSourceWidth = -1, meterSourceHeight, meterDepthWidth, meterDepthHeight, meterCameraWidth, meterCameraHeight;
+        private static Rect meterCameraRect;
+        private static bool meterHasCamera, meterStereo;
+
+        private static void LogMeterSetupOnChange(RenderTexture source, Texture depthTex, Camera cam)
+        {
+            bool hasCamera = cam != null;
+            int cameraWidth = hasCamera ? cam.pixelWidth : 0, cameraHeight = hasCamera ? cam.pixelHeight : 0;
+            Rect cameraRect = hasCamera ? cam.rect : default;
+            bool stereo = hasCamera && cam.stereoEnabled;
+            if (source.width == meterSourceWidth && source.height == meterSourceHeight && depthTex.width == meterDepthWidth &&
+                depthTex.height == meterDepthHeight && hasCamera == meterHasCamera && cameraWidth == meterCameraWidth &&
+                cameraHeight == meterCameraHeight && cameraRect == meterCameraRect && stereo == meterStereo)
+                return;
+            meterSourceWidth = source.width;
+            meterSourceHeight = source.height;
+            meterDepthWidth = depthTex.width;
+            meterDepthHeight = depthTex.height;
+            meterHasCamera = hasCamera;
+            meterCameraWidth = cameraWidth;
+            meterCameraHeight = cameraHeight;
+            meterCameraRect = cameraRect;
+            meterStereo = stereo;
+            if (CloudConfig.EyeLog.Value)
+                Plugin.MyLog.LogInfo($"[CloudSix] Eye adaptation meter: source {source.width}x{source.height}, depth {depthTex.width}x{depthTex.height}, " +
+                                     $"camera {(hasCamera ? cameraWidth + "x" + cameraHeight + " rect " + cameraRect : "none")}, stereo {stereo}");
         }
 
         private static void OnMask(AsyncGPUReadbackRequest r, int g)
@@ -398,15 +448,17 @@ namespace CloudSix.Source
             measureSum = measureTime = 0f;
         }
 
-        // The game's directional light now (sun by day, moon by night) against the same light at full day, 0..1.
-        // Light = intensity x colour: TOD_Sky sets the intensity (0 at its day / night hand-over, the moon's only
-        // while it is up), ToDController the colour (its gradient by sun height, desaturated by fog). Full day is
-        // taken under the current fog, so fog and overcast do not count as night. No sky = daytime; nothing to
-        // compare to (light or gradient missing, fog thick enough to leave no direct light at any hour) = the
-        // sun-height ramp, +6 deg -> -6 deg.
-        private static float DirectLightShare(TOD_Sky tod)
+        // The sun's light now against the same light at full day, 0..1. The game has one directional light: the sun's
+        // until it is ~17 deg below the horizon (faded to 0 by then), the moon's after that (TOD_Sky.IsNight), which
+        // does not count - a clear moonlit night read 39 % of full day.
+        // Light = intensity x colour: TOD_Sky sets the intensity, ToDController the colour (its gradient by sun
+        // height, desaturated by fog). Full day is taken under the current fog, so fog and overcast do not count as
+        // night. No sky = daytime; nothing to compare to (light or gradient missing, fog thick enough to leave no
+        // direct light at any hour) = the sun-height ramp, +6 deg -> -6 deg.
+        private static float SunlightShare(TOD_Sky tod)
         {
             if (tod == null) return 1f;
+            if (tod.IsNight) return 0f;
             float sunHeightRamp = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(-6f, 6f, sunDegrees));
             var timeOfDay = WeatherController.Instance != null ? WeatherController.Instance.TimeOfDayController : null;
             Light light = tod.Components != null ? tod.Components.LightSource : null;
@@ -453,11 +505,10 @@ namespace CloudSix.Source
 
             float reference = CloudConfig.EyeDaylight.Value;
             // The reference is a daytime view, so every darker hour reads darker than it: the brighten limit follows
-            // how much direct light the game's sun / moon gives right now (the sun height alone called a sun with no
-            // light left "day").
+            // how much light the game's sun gives right now (the sun height alone called a sun with no light left "day").
             var tod = MonoBehaviourSingleton<TOD_Sky>.Instance;
             sunDegrees = tod != null ? Mathf.Asin(Mathf.Clamp(tod.SunDirection.y, -1f, 1f)) * Mathf.Rad2Deg : 90f;
-            sunlight = DirectLightShare(tod);
+            sunlight = SunlightShare(tod);
             maxBrighten = Mathf.Lerp(Mathf.Max(CloudConfig.EyeMaxBrightenNight.Value, 0f),
                                      Mathf.Max(CloudConfig.EyeMaxBrighten.Value, 0f), sunlight);
             float target = 0f;

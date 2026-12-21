@@ -4,9 +4,9 @@
     <TargetFramework>netstandard2.1</TargetFramework>
     <RootNamespace>CloudSix</RootNamespace>
     <Nullable>disable</Nullable>
-    <Authors>SPT</Authors>
-    <Copyright></Copyright>
-    <AssemblyVersion>4.0.4</AssemblyVersion>
+    <Authors>matsix</Authors>
+    <Copyright>Copyright (C) 2026 matsix. Licensed under the GNU GPL v3.</Copyright>
+    <AssemblyVersion>4.0.5</AssemblyVersion>
     <FileVersion>$(AssemblyVersion)</FileVersion>
     <Configurations>Debug;Release;Package</Configurations>
     <Version>$(AssemblyVersion)</Version>

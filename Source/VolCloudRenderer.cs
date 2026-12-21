@@ -1,4 +1,12 @@
-﻿using CloudSix.Patches;
+﻿// CloudSix - clouds for Single Player Tarkov
+// Copyright (C) 2026 matsix
+//
+// This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public
+// License version 3 as published by the Free Software Foundation. It is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
+// See LICENSE.txt for the full license, or <https://www.gnu.org/licenses/>.
+
+using CloudSix.Patches;
 using System;
 using System.IO;
 using UnityEngine;
@@ -613,6 +621,39 @@ namespace CloudSix.Source
             }
         }
 
+        // ---- the scope's buffer: filled only while the scope camera renders ----
+        // Filling it every frame with the scope off copied the whole cloud material for nothing. The game switches
+        // the scope camera on with each aim, possibly after this frame's WeatherController.LateUpdate, so a frame's
+        // request it missed is filled in at the scope camera's own pre-cull.
+        private static Camera opticRequestCamera;
+        private static int opticRequestFrame = -1, opticPopulatedFrame = -1;
+        private static bool opticPreCullHooked;
+
+        public static void PopulateOpticCommandBuffer(Camera opticCamera)
+        {
+            opticRequestCamera = opticCamera;
+            opticRequestFrame = Time.frameCount;
+            if (!opticPreCullHooked)
+            {
+                Camera.onPreCull += OnOpticPreCull;
+                opticPreCullHooked = true;
+            }
+            if (opticCamera != null && opticCamera.isActiveAndEnabled)
+            {
+                opticPopulatedFrame = Time.frameCount;
+                PopulateCommandBuffer(opticCloudCommandBuffer, opticCamera, false);
+            }
+        }
+
+        private static void OnOpticPreCull(Camera cam)
+        {
+            if (cam == null || cam != opticRequestCamera || opticRequestFrame != Time.frameCount ||
+                opticPopulatedFrame == Time.frameCount)
+                return;
+            opticPopulatedFrame = Time.frameCount;
+            PopulateCommandBuffer(opticCloudCommandBuffer, cam, false);
+        }
+
         // ---- render-time camera capture for the temporal reprojection ----
         // The CB is populated in WeatherController.LateUpdate, but Tarkov's procedural camera (ADS zoom,
         // aim inertia, breathing, recoil) keeps changing the camera pose AND its FOV until the moment it
@@ -876,6 +917,12 @@ namespace CloudSix.Source
                 Camera.onPreRender -= OnCamPreRender;
                 preRenderHooked = false;
             }
+            if (opticPreCullHooked)
+            {
+                Camera.onPreCull -= OnOpticPreCull;
+                opticPreCullHooked = false;
+            }
+            opticRequestCamera = null;
             temporalCam = null;
             prevRenderVPValid = false;
             lastCapturedVPValid = false;
