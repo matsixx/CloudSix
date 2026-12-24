@@ -52,6 +52,7 @@ namespace CloudSix.Source
         }
 
         // ---- SkyDome mode state ----
+        private static Texture2D highCloudStreaks, highCloudRipples, midCloudMap;   // shapes from photographs (Tools/gen_high_clouds)
         private static RenderTexture skyMap;      // persistent latlong accumulation (ARGBHalf, U wraps)
         private static RenderTexture skyTraceRT;  // compact 1/16 bake target (one texel per 4x4 map block)
         // Latlong map height in texels (width = 2x). ~1536 = 8.5 px/deg ≈ half-res screen density; raise
@@ -75,6 +76,7 @@ namespace CloudSix.Source
         private const int PassSkyTrace = 1;          // CloudSixVolClouds: SkyDome compact latlong bake
         private const int PassSkyDisplay = 2;        // CloudSixVolClouds: SkyDome map-sample display
         private const int PassSkyRefl = 3;           // CloudSixVolClouds: full-sky equirect publish for reflections
+        private const int PassSunMap = 4;            // CloudSixVolClouds: sunlight through the clouds, for the godrays
         private const int PassCompositeScatter = 3;  // CloudComposite: bake -> persistent map scatter
 
         // Nubis phase order: a 4x4 Bayer sequence spreads the refreshed pixel maximally within each block,
@@ -141,6 +143,12 @@ namespace CloudSix.Source
                 compositeShader = cloudBundle.LoadAsset<Shader>("CloudComposite");
                 shadowShader = cloudBundle.LoadAsset<Shader>("CloudShadowMap");
                 SkyAtmosphere.SetShader(cloudBundle.LoadAsset<Shader>("CloudSixAtmosphere"));
+                StarSky.SetMilkyWay(cloudBundle.LoadAsset<Texture2D>("MilkyWay"));
+                highCloudStreaks = cloudBundle.LoadAsset<Texture2D>("HighCloudStreaks");
+                highCloudRipples = cloudBundle.LoadAsset<Texture2D>("HighCloudRipples");
+                midCloudMap = cloudBundle.LoadAsset<Texture2D>("MidCloudMap");
+                if (highCloudStreaks == null || highCloudRipples == null || midCloudMap == null)
+                    Plugin.MyLog.LogError("Cloud maps are missing from the CloudSix bundle - no high clouds or altocumulus.");
                 cloudBundle.Unload(false);
                 GameObject.DontDestroyOnLoad(cloudPrefab);
                 Plugin.LogDetail("Cloud prefab loaded successfully.");
@@ -260,6 +268,9 @@ namespace CloudSix.Source
                     lowRenderer.allowOcclusionWhenDynamic = false;
                     lowRenderer.motionVectorGenerationMode = MotionVectorGenerationMode.Camera;
                     lowMaterial = lowRenderer.material;
+                    lowMaterial.SetTexture("_HighCloudStreaksMap", highCloudStreaks != null ? highCloudStreaks : Texture2D.blackTexture);
+                    lowMaterial.SetTexture("_HighCloudRipplesMap", highCloudRipples != null ? highCloudRipples : Texture2D.blackTexture);
+                    lowMaterial.SetTexture("_MidCloudMap", midCloudMap != null ? midCloudMap : Texture2D.blackTexture);
                 }
             }
 
@@ -942,8 +953,100 @@ namespace CloudSix.Source
                 UnityEngine.Object.Destroy(shadowMaterial);
                 shadowMaterial = null;
             }
+            ReleaseSunMaps();
             CustomCloudController.cachedTopAmbient = null;
             CustomCloudController.windOffset = Vector4.zero;
+        }
+
+        // ---- Sun map: how much sunlight gets through the clouds, seen from the sun, taken from the clouds' own shapes.
+        // The godrays light the haze under the clouds with it. The next map is drawn a strip a frame beside the one in
+        // use and swapped in when whole: in the ~0.2 s that takes, the clouds move ~3 m of a 31 m texel.
+        private const int SunMapSize = 512, SunMapStrips = 16;
+        private const float SunMapMeters = 16000f;
+        private const float GodraySunCut = 0.02f;   // CloudSixVolClouds: no godrays with the sun lower than this
+
+        private struct SunMapPlace { public Vector3 Sun, Right, Up; public Vector4 Origin; }
+        private static RenderTexture sunMap, nextSunMap;
+        private static SunMapPlace sunMapPlace, nextSunMapPlace;
+        private static int sunMapStrip;             // next strip to draw
+        private static bool sunMapReady;
+
+        private static readonly int IdSunMap = Shader.PropertyToID("_SunMap"), IdSunMapOrigin = Shader.PropertyToID("_SunMapOrigin"),
+            IdSunMapRight = Shader.PropertyToID("_SunMapRight"), IdSunMapUp = Shader.PropertyToID("_SunMapUp"), IdSunMapRows = Shader.PropertyToID("_SunMapRows");
+
+        // Once per frame, after the cloud material has this frame's clouds and sun.
+        public static void UpdateSunMap(Material cloudMat, Vector3 camPos)
+        {
+            if (cloudMat == null || cloudMat.passCount <= PassSunMap)
+                return;
+
+            Vector3 sun = ((Vector3)cloudMat.GetVector("_SunDirection")).normalized;
+            if (CloudConfig.GodrayStrength.Value <= 0f || sun.y <= GodraySunCut || camPos.y >= cloudMat.GetFloat("_CloudBottomHeight"))
+            {
+                sunMapReady = false;
+                cloudMat.SetVector(IdSunMapOrigin, Vector4.zero);
+                return;
+            }
+
+            if (sunMap == null) sunMap = NewSunMap("CloudSix Sun Map A");
+            if (nextSunMap == null) nextSunMap = NewSunMap("CloudSix Sun Map B");
+
+            // The first map, or the time of day jumped (over a degree of sun): draw all of it now.
+            bool whole = !sunMapReady || Vector3.Dot(sun, sunMapPlace.Sun) < 0.9998f;
+            if (whole) sunMapStrip = 0;
+            if (sunMapStrip == 0) nextSunMapPlace = PlaceSunMap(sun, camPos);
+
+            PutSunMap(cloudMat, nextSunMapPlace);
+            cloudMat.SetVector(IdSunMapRows, whole ? new Vector4(0f, 1f) : new Vector4(sunMapStrip, sunMapStrip + 1f) / SunMapStrips);
+            Graphics.Blit(null, nextSunMap, cloudMat, PassSunMap);
+            sunMapStrip = whole ? SunMapStrips : sunMapStrip + 1;
+
+            if (sunMapStrip >= SunMapStrips)
+            {
+                nextSunMap.GenerateMips();
+                (sunMap, nextSunMap) = (nextSunMap, sunMap);
+                sunMapPlace = nextSunMapPlace;
+                sunMapStrip = 0;
+                sunMapReady = true;
+            }
+
+            cloudMat.SetTexture(IdSunMap, sunMap);
+            PutSunMap(cloudMat, sunMapPlace);
+        }
+
+        private static RenderTexture NewSunMap(string name)
+        {
+            return new RenderTexture(SunMapSize, SunMapSize, 0, RenderTextureFormat.R16)
+            {
+                name = name, wrapMode = TextureWrapMode.Clamp, filterMode = FilterMode.Trilinear,
+                useMipMap = true, autoGenerateMips = false   // the high mips = how much shade there is around a spot
+            };
+        }
+
+        // Centred on the player, in whole texels, so the rays don't shimmer as the player moves.
+        private static SunMapPlace PlaceSunMap(Vector3 sun, Vector3 camPos)
+        {
+            Vector3 refUp = Mathf.Abs(sun.y) < 0.99f ? Vector3.up : Vector3.forward;
+            Vector3 right = Vector3.Normalize(Vector3.Cross(refUp, sun));
+            Vector3 up = Vector3.Cross(sun, right);
+            const float texel = SunMapMeters / SunMapSize;
+            float x = Vector3.Dot(camPos, right), y = Vector3.Dot(camPos, up);
+            Vector3 middle = camPos + right * (Mathf.Round(x / texel) * texel - x) + up * (Mathf.Round(y / texel) * texel - y);
+            return new SunMapPlace { Sun = sun, Right = right, Up = up, Origin = new Vector4(middle.x, middle.y, middle.z, 1f / SunMapMeters) };
+        }
+
+        private static void PutSunMap(Material cloudMat, SunMapPlace place)
+        {
+            cloudMat.SetVector(IdSunMapOrigin, place.Origin);
+            cloudMat.SetVector(IdSunMapRight, place.Right);
+            cloudMat.SetVector(IdSunMapUp, place.Up);
+        }
+
+        private static void ReleaseSunMaps()
+        {
+            if (sunMap != null) { sunMap.Release(); UnityEngine.Object.Destroy(sunMap); sunMap = null; }
+            if (nextSunMap != null) { nextSunMap.Release(); UnityEngine.Object.Destroy(nextSunMap); nextSunMap = null; }
+            sunMapReady = false;
         }
 
         public static void UpdateCloudShadowMap(Material cloudMat, Light mainLight, Vector3 camPos)
@@ -973,8 +1076,8 @@ namespace CloudSix.Source
 
             // Redraw every Nth frame only: a cookie texel spans Shadow World Size / resolution (29 m at 15 km / 512)
             // and the clouds cross ~0.006 of one per frame at max wind (~15 m/s), so 4 frames = 0.02 texel - nothing
-            // to see. Content and its placement (the cloudMat feed at the end) skip together, so the godray lookup
-            // always matches the cookie it reads. Offset from the reflection publish so the two never share a frame.
+            // to see. Content and its published placement skip together, so a reader's lookup always matches the cookie.
+            // Offset from the reflection publish so the two never share a frame.
             if (!freshMap && shadowMapEveryN > 1 && Time.frameCount % shadowMapEveryN != 0)
                 return;
 
@@ -1011,12 +1114,10 @@ namespace CloudSix.Source
 
             // With the sun up, build the cookie in the SAME sun frame the clouds + sun disc use
             // (cloudMat._SunDirection = todSky.LocalSunDirection), not from mainLight.transform: the TOD light is
-            // clamped to Light.MinimumHeight and throttled, so it drifts from the real sun (worst at low sun) and
-            // the godray shafts would converge off the visible sun.
+            // clamped to Light.MinimumHeight and throttled, so it drifts from the real sun (worst at low sun).
             // Once the sun is below the cookie's horizon cut (CloudShadowMap.shader: y < 0.05 = all lit) it casts
             // no cloud shadow, but the TOD light still lights the ground: the sun held at MinimumHeight in late
             // twilight, the MOON once TOD_Sky.IsNight. March along that light then, so clouds block moonlight.
-            // Godrays need the real sun above 0.06, so they never read the light-aligned cookie.
             Vector3 sunDir = cloudMat.GetVector("_SunDirection");
             if (sunDir.sqrMagnitude < 1e-6f || sunDir.normalized.y < ShadowHorizonCut)
                 sunDir = -mainLight.transform.forward;
@@ -1028,8 +1129,7 @@ namespace CloudSix.Source
             // Cookie orientation flips. The cookie is laid out in the SUN frame, but the GAME projects it onto
             // terrain with its own light-cookie convention — a handedness mismatch MIRRORS the shadows onto the
             // wrong side of the cloud. These correct it empirically (can't be known from C#, like the
-            // reprojection V-flip). Flipping the BASIS keeps the godray read consistent (it uses the same
-            // vectors, so build<->read stay matched), so godrays are unaffected — only the terrain mirrors.
+            // reprojection V-flip). The published basis is flipped with it, so readers stay matched.
             if (CloudConfig.ShadowFlipX != null && CloudConfig.ShadowFlipX.Value) lightRight = -lightRight;
             if (CloudConfig.ShadowFlipY != null && CloudConfig.ShadowFlipY.Value) lightUp = -lightUp;
 
@@ -1047,15 +1147,7 @@ namespace CloudSix.Source
 
             Graphics.Blit(null, cloudShadowMap, shadowMaterial);
 
-            // Feed the cookie + its light-space basis to the cloud material for the godray march (SAME sun
-            // frame used to build it above, so the lookup lines up with the visible clouds/sun).
-            cloudMat.SetTexture("_CloudShadowMap", cloudShadowMap);
-            cloudMat.SetVector("_ShadowLightRight", lightRight);
-            cloudMat.SetVector("_ShadowLightUp", lightUp);
-            cloudMat.SetVector("_ShadowCamPos", camPos);
-            cloudMat.SetFloat("_ShadowMapSize", shadowWorldSize);
-
-            // The same cookie + lookup published for other mods (TraceSix shades its own sunlight with it): the cloud
+            // The cookie + its lookup published for other mods (TraceSix shades its own sunlight with it): the cloud
             // shadow at p = _CloudSixShadowMap.r at uv = (dot(p - origin, right), dot(p - origin, up)) * origin.w + 0.5,
             // origin.w = 1 / world size (0 = none); _CloudSixShadowFrame = Time.frameCount of this redraw.
             Shader.SetGlobalTexture(IdPublishedShadowMap, cloudShadowMap);

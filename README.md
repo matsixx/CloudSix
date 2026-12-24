@@ -17,6 +17,18 @@ My main focus with these clouds was keeping them visually stable and very optimi
 - Procedural coloring based on Tarkov's atmospherics
 - Well optimized - it performs well in VR also
 - Terrain shadows based on cloud position
+- Eye adaptation that treats every hour the same: a lamp-lit room looks alike at midnight and at noon, while the night outside stays dark (Night Light sets how dark)
+- The real night sky: 9,096 catalogued stars, the Milky Way and the naked-eye planets, placed for the raid's date and time
+- High clouds shaped from real ones: hooked streaks, long bands, ripples and a thin veil with halos
+- Altocumulus: fields of small 3D puffs between the main and the high clouds
+- Every raid rolls its own high clouds and altocumulus, about as often as weather stations report them, and they slowly come and go while you play
+
+**Night sky sources:**
+- Stars: Yale Bright Star Catalogue, 5th revised edition (Hoffleit & Warren, 1991)
+- Milky Way: Deep Star Maps 2020, NASA/Goddard Space Flight Center Scientific Visualization Studio (Gaia DR2: ESA/Gaia/DPAC)
+- Planets: orbits from Paul Schlyter's "How to compute planetary positions"
+
+**High cloud and altocumulus shapes:** taken from photographs by John Robert McPherson (CC0, Wikimedia Commons). Thank you!
 
 ## License
 

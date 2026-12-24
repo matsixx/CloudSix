@@ -58,15 +58,17 @@ namespace CloudSix.Patches
             // Prism applies exposure = clamp(middleGrey / average, lower, upper), so lower = upper pins it to our
             // value: the fixed World Exposure, or CloudSix's own eye adaptation around it.
             var prism = EyeAdaptation.PrismFor(fpsCam);
+            var todSky = MonoBehaviourSingleton<TOD_Sky>.Instance;
+            float exposure = CloudConfig.WorldExposure.Value;
+            if (prism != null && EyeAdaptation.Active)
+                exposure = EyeAdaptation.Update();   // updates NightLight too
+            else
+                NightLight.Update(todSky, false);
             if (prism != null)
             {
-                float exposure = EyeAdaptation.Active ? EyeAdaptation.Update() : CloudConfig.WorldExposure.Value;
                 prism.exposureLowerLimit = exposure;
                 prism.exposureUpperLimit = exposure;
             }
-
-
-            var todSky = MonoBehaviourSingleton<TOD_Sky>.Instance;
 
             // When the cloud shader draws its own sun/moon disc, hide the game's built-in billboards so the
             // two don't double up and the game's HDR sun can't leak through dark cloud. They're child
@@ -91,8 +93,7 @@ namespace CloudSix.Patches
             float density = CustomCloudController.CoverageToDensity(normalizedCloudiness);
             VolCloudRenderer.lowMaterial.SetFloat("_CloudDensity", density);
 
-            // High/cirrus coverage: its own random weather, not the low clouds' (see HighCoverage).
-            VolCloudRenderer.lowMaterial.SetFloat("_HighCloudCoverage", CustomCloudController.HighCoverage());
+            CustomCloudController.UpdateHighClouds(VolCloudRenderer.lowMaterial);
 
             // Cloud type based on coverage
             float cloudType = normalizedCloudiness;
@@ -111,6 +112,7 @@ namespace CloudSix.Patches
                 (tMode == VolCloudRenderer.CloudTemporalMode.Nubis ||
                  tMode == VolCloudRenderer.CloudTemporalMode.SkyDome) ? 16 : 1;
 
+            GroundAlbedo.Update();
             CustomCloudController.UpdateMaterial(VolCloudRenderer.lowMaterial, timeOfDay);
             CloudConfig.ApplyToMaterial(VolCloudRenderer.lowMaterial);
             // Drive Tarkov's scene light + ambient hue from our atmosphere so the ground matches the sky (toggle).
@@ -153,9 +155,11 @@ namespace CloudSix.Patches
                 Plugin.MyLog.LogInfo($"Shadow dumped to {path}");
             }
             */
+            VolCloudRenderer.UpdateSunMap(VolCloudRenderer.lowMaterial, fpsCam.transform.position);
+
             // SkyDome: bake this frame's map slice HERE (once per frame, no camera/CB involved) so the
             // per-eye display draws below only sample the finished map. Runs after UpdateMaterial and
-            // the shadow map so the baked texels carry this frame's wind/sun/weather state.
+            // the sun map so the baked texels carry this frame's wind/sun/weather state.
             if (tMode == VolCloudRenderer.CloudTemporalMode.SkyDome)
                 VolCloudRenderer.UpdateSkyMap(fpsCam);
 
@@ -237,9 +241,8 @@ namespace CloudSix.Patches
                     "OppositeToSun = moon pinned 180 deg from the sun (rises where the sun sets, always FULL " +
                     "phase). Realistic = date-driven orbit with real phases. Set 'Moon Orbit Mode' in config " +
                     "to Realistic for changing phases.");
-                // The cloud shadow cookie is now built in the true-sun frame (godrays line up with the visible
-                // sun). The GAME still projects that cookie onto terrain along the directional light, which TOD
-                // clamps to Light.MinimumHeight. If this is > 0, terrain cloud shadows can drift slightly from
+                // The cloud shadow cookie is built in the true-sun frame. The GAME still projects it onto terrain
+                // along the directional light, which TOD clamps to Light.MinimumHeight. If this is > 0, terrain cloud shadows can drift slightly from
                 // the clouds only within a thin near-horizon (golden-hour) band; 0 = no divergence ever.
                 Plugin.LogDetail($"[CloudSix] TOD Light.MinimumHeight = {todSky.Light.MinimumHeight:0.###} " +
                     "(0 = terrain cloud shadows never diverge from clouds; >0 = a faint dawn/dusk band only).");

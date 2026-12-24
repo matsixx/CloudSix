@@ -7,6 +7,7 @@
 // See LICENSE.txt for the full license, or <https://www.gnu.org/licenses/>.
 
 using CloudSix.Patches;
+using EFT;
 using EFT.Weather;
 using System;
 using System.Collections.Generic;
@@ -83,7 +84,7 @@ namespace CloudSix.Source
         // Ozone config. sunElevSin = sin(sun elevation) = the sun dir's world-up component. Analytic (no LUT
         // readback): remaining Rayleigh/Mie column above the cloud x a slant airmass, + the ozone slab.
         private static readonly Vector3 SunBetaR = new Vector3(5.802e-3f, 13.558e-3f, 33.1e-3f);
-        private const float SunBetaMExt = 8.396e-3f;   // Mie scattering 3.996e-3 + absorption 4.40e-3
+        private const float SunBetaMExt = 4.44e-3f;   // Mie scattering 3.996e-3 + absorption 0.444e-3
         private static readonly Vector3 SunBetaO = new Vector3(0.650e-3f, 1.881e-3f, 0.085e-3f);
         private static Color SunTransmittanceColor(float sunElevSin, float cloudAltM)
         {
@@ -306,64 +307,113 @@ namespace CloudSix.Source
             return d[d.Length - 1];
         }
 
-        // High/cirrus layer coverage (the shader shows its noise above 1 - coverage): its own weather, not the low
-        // clouds' - following their density put full cirrus on every cloudy raid. A random amount every
-        // HighCoverageKeyHours of game time, eased from one to the next, skewed light: coverage median ~0.55,
-        // >= 0.9 about 5 % of the time. Taken from the game's date and time, so co-op players (FIKA keeps the
-        // raid clock the same for all) get the same sky without a packet.
-        private const double HighCoverageKeyHours = 2.0;
-        private const float HighCoverageMin = 0.3f;
-        private const float HighCoverageSkew = 1.5f;   // > 1 = light cirrus more often than heavy
-        private static long loggedHighCoverageKey = long.MinValue;
-
-        public static float HighCoverage()
+        // The high clouds and the altocumulus have weather of their own, not the low clouds' - following their density put
+        // full cirrus on every cloudy raid. Every raid rolls its own: none, or thin to thick, and which kinds. From there
+        // they slowly come and go in stretches of real time, eased from one to the next, whatever the hour of the raid.
+        // The chances leave each in the sky as often as weather stations on land report it: altocumulus 32 % of the time,
+        // high clouds 45 % (Hahn & Warren 2007, NDP-026E, table 10).
+        private struct CloudStretches
         {
-            if (!TryGameTime(out DateTime gameTime))
-                return HighCoverageAt(0.5f);
-            double keys = gameTime.Ticks / (double)TimeSpan.TicksPerHour / HighCoverageKeyHours;
-            long key = (long)Math.Floor(keys);
-            float blend = (float)(keys - key);
-            float amount = Mathf.Lerp(RandomUnit(key), RandomUnit(key + 1), blend * blend * (3f - 2f * blend));
-            if (key != loggedHighCoverageKey)
-            {
-                loggedHighCoverageKey = key;
-                var nextKeyTime = new DateTime((long)((key + 1) * HighCoverageKeyHours * TimeSpan.TicksPerHour));
-                Plugin.LogDetail($"[CloudSix] High clouds: coverage {HighCoverageAt(RandomUnit(key)):0.00} -> " +
-                                 $"{HighCoverageAt(RandomUnit(key + 1)):0.00} by {nextKeyTime:HH:mm} game time (now {gameTime:HH:mm})");
-            }
-            return HighCoverageAt(amount);
+            public long Trait;         // which random numbers: 2 used
+            public double Minutes;     // length of a stretch (real time)
+            public float Chance;       // share of the stretches that have any
+            public float Least, Most;  // the amount in those
+            public float Skew;         // > 1 = thin more often than thick
         }
 
-        private static float HighCoverageAt(float amount) =>
-            Mathf.Lerp(HighCoverageMin, 1f, Mathf.Pow(Mathf.Clamp01(amount), HighCoverageSkew));
+        private const double HighCloudStretchMinutes = 35.0;
+        private static readonly CloudStretches HighCloudStretches = new CloudStretches
+            { Trait = 0, Minutes = HighCloudStretchMinutes, Chance = 0.35f, Least = 0.3f, Most = 2.2f, Skew = 1.3f };
+        // No count of its own (stations group all high clouds): weather services just call cirrocumulus rare.
+        private static readonly CloudStretches RippleStretches = new CloudStretches
+            { Trait = 2, Minutes = HighCloudStretchMinutes, Chance = 0.25f, Least = 0.5f, Most = 1f, Skew = 1f };
+        private static readonly CloudStretches VeilStretches = new CloudStretches
+            { Trait = 4, Minutes = HighCloudStretchMinutes, Chance = 0.45f, Least = 0.15f, Most = 0.8f, Skew = 1.3f };
+        private static readonly CloudStretches AltocumulusStretches = new CloudStretches
+            { Trait = 6, Minutes = 25.0, Chance = 0.32f, Least = 0.25f, Most = 0.9f, Skew = 1f };
+        private const long BandsTrait = 8;
+        private const long StreakTurnTrait = 9;
+        private const long StartTrait = 10;
+        private const float StretchHold = 0.4f;   // share of a stretch that stays put before it eases to the next
 
-        // The raid's game date and time (the clock the game's own fog runs on), else the sky's.
-        private static bool TryGameTime(out DateTime gameTime)
+        private static int loggedCloudMinute = -1;
+
+        public static void UpdateHighClouds(Material cloudMaterial)
         {
-            ITODSky sky = TODSkyProvider.Instance;
-            var clock = sky?.CurrentTime != null ? sky.CurrentTime.GameDateTime : null;
-            if (clock != null)
+            double minutes = CloudMinutes();
+            float highClouds = AmountAt(minutes, HighCloudStretches);
+            float ripples = AmountAt(minutes, RippleStretches);
+            float veil = AmountAt(minutes, VeilStretches);
+            float altocumulus = AmountAt(minutes, AltocumulusStretches);
+            StretchAt(minutes, HighCloudStretchMinutes, out long stretch, out float toNext);
+            float bands = Mathf.Lerp(RandomUnit(BandsTrait, stretch), RandomUnit(BandsTrait, stretch + 1), toNext);
+            float streakAngle = 2f * Mathf.PI * RandomUnit(StreakTurnTrait, 0);
+            float highCloudSetting = CloudConfig.HighCloudAmount != null ? CloudConfig.HighCloudAmount.Value : 1f;
+            float altocumulusSetting = CloudConfig.AltocumulusAmount != null ? CloudConfig.AltocumulusAmount.Value : 1f;
+            veil *= Mathf.Clamp01(highClouds / HighCloudStretches.Least) * Mathf.Clamp01(highCloudSetting);   // goes with the rest
+            highClouds = Mathf.Clamp01(highClouds * highCloudSetting);
+            altocumulus = Mathf.Clamp01(altocumulus * altocumulusSetting);
+
+            cloudMaterial.SetFloat("_HighCloudCoverage", highClouds);
+            cloudMaterial.SetFloat("_HighCloudBands", bands);
+            cloudMaterial.SetFloat("_HighCloudRipples", ripples);
+            cloudMaterial.SetFloat("_HighCloudVeil", veil);
+            cloudMaterial.SetVector("_HighCloudTurn", new Vector4(Mathf.Cos(streakAngle), Mathf.Sin(streakAngle)));
+            cloudMaterial.SetFloat("_MidCloudCoverage", altocumulus);
+
+            int minute = (int)(Time.time / 60f);
+            if (minute != loggedCloudMinute)
             {
-                gameTime = clock.Calculate();
-                return true;
+                loggedCloudMinute = minute;
+                Plugin.LogDetail($"[CloudSix] high clouds {highClouds:0.00} (bands {bands:0.00}, ripples {ripples:0.00}, veil {veil:0.00}), altocumulus {altocumulus:0.00}");
             }
-            if (sky?.Cycle != null)
-            {
-                gameTime = sky.Cycle.DateTime;
-                return true;
-            }
-            gameTime = default;
-            return false;
         }
 
-        // 0..1 from an integer, the same on every machine (splitmix64).
-        private static float RandomUnit(long key)
+        // Where this raid is in its high clouds' comings and goings: a random start, then real time. Counted by the shape
+        // clock of the low clouds, because CloudSix-FikaSync sends that to the co-op players.
+        private static double CloudMinutes()
         {
-            ulong z = unchecked((ulong)key + 0x9E3779B97F4A7C15UL);
-            z = unchecked((z ^ (z >> 30)) * 0xBF58476D1CE4E5B9UL);
-            z = unchecked((z ^ (z >> 27)) * 0x94D049BB133111EBUL);
-            z ^= z >> 31;
-            return (z >> 40) / (float)(1UL << 24);
+            return RandomUnit(StartTrait, 0) * 1000.0 + macroEvolution / macroEvolveRate / 60.0;
+        }
+
+        private static float AmountAt(double minutes, CloudStretches kind)
+        {
+            StretchAt(minutes, kind.Minutes, out long stretch, out float toNext);
+            return Mathf.Lerp(StretchAmount(kind, stretch), StretchAmount(kind, stretch + 1), toNext);
+        }
+
+        private static float StretchAmount(CloudStretches kind, long stretch)
+        {
+            if (RandomUnit(kind.Trait, stretch) >= kind.Chance)
+                return 0f;
+            return Mathf.Lerp(kind.Least, kind.Most, Mathf.Pow(RandomUnit(kind.Trait + 1, stretch), kind.Skew));
+        }
+
+        // Which stretch this is, and how far (0-1, eased) it has turned into the next one.
+        private static void StretchAt(double minutes, double length, out long stretch, out float toNext)
+        {
+            double at = minutes / length;
+            stretch = (long)Math.Floor(at);
+            toNext = Mathf.SmoothStep(0f, 1f, ((float)(at - stretch) - 0.5f * StretchHold) / (1f - StretchHold));
+        }
+
+        // 0..1, this raid's own; each trait has its own numbers. Seeded by the wind direction: rolled once per raid, and
+        // CloudSix-FikaSync gives the co-op players the host's.
+        private static float RandomUnit(long trait, long index)
+        {
+            long raid = ((long)BitConverter.SingleToInt32Bits(lastWindDirection.x) << 32) | (uint)BitConverter.SingleToInt32Bits(lastWindDirection.y);
+            return (Scramble(unchecked(Scramble((ulong)raid) + (ulong)((trait << 32) + index))) >> 40) / (float)(1UL << 24);
+        }
+
+        private static ulong Scramble(ulong z)   // splitmix64
+        {
+            unchecked
+            {
+                z += 0x9E3779B97F4A7C15UL;
+                z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9UL;
+                z = (z ^ (z >> 27)) * 0x94D049BB133111EBUL;
+                return z ^ (z >> 31);
+            }
         }
 
         public static void UpdateMaterial(Material cloudMaterial, float timeOfDay)
@@ -422,15 +472,22 @@ namespace CloudSix.Source
             else
             {
                 float lowSun = 1f - Mathf.Clamp01(sunHeight / lowSunWarmHeight);  // 0 sun-up, 1 at horizon
-                sunColor = Color.Lerp(todSky.SunLightColor, todSky.SunSkyColor, lowSun * lowSunWarmAmount);
+                sunColor = NightLight.Undimmed(Color.Lerp(todSky.SunLightColor, todSky.SunSkyColor, lowSun * lowSunWarmAmount));
             }
             cloudMaterial.SetColor("_SunColor", sunColor);
-            cloudMaterial.SetColor("_MoonColor", todSky.MoonLightColor);
+            // With our sky on, the shader takes the sunlight at each cloud's own height from the transmittance LUT;
+            // these carry the Sun Color settings over to it.
+            cloudMaterial.SetVector("_SunHue", new Vector4(
+                CloudConfig.SunColorFromSky == null || CloudConfig.SunColorFromSky.Value ? 1f : 0f,
+                CloudConfig.SunColorStrength != null ? CloudConfig.SunColorStrength.Value : 1f,
+                CloudConfig.SunColorWarmth != null ? CloudConfig.SunColorWarmth.Value : 1f, 0f));
+            cloudMaterial.SetVector("_MoonColor", MoonLight(todSky));
 
             // Sun/moon DISC colors = TOD's own mesh colors (what it would have tinted its sun/moon billboards,
             // which we hide), so the disc tracks the vanilla sun/moon look across the day/night cycle.
-            cloudMaterial.SetColor("_SunDiscColor", todSky.SunMeshColor);
-            cloudMaterial.SetColor("_MoonDiscColor", todSky.MoonMeshColor);
+            // Undimmed: the shader dims its finished picture (_CloudSixNightLight).
+            cloudMaterial.SetColor("_SunDiscColor", NightLight.Undimmed(todSky.SunMeshColor));
+            cloudMaterial.SetColor("_MoonDiscColor", NightLight.Undimmed(todSky.MoonMeshColor));
 
             // Realistic moon: hand the shader TOD's actual lunar surface texture so our sphere-shaded disc
             // shows the real moon face. Reading the material is fine even though we hide TOD's moon renderer.
@@ -480,9 +537,10 @@ namespace CloudSix.Source
             cloudMaterial.SetFloat("_UseAtmosphereAmbient", atmAmbient ? 1f : 0f);
             if (atmAmbient)
                 cloudMaterial.SetTexture("_SkyViewLut", SkyAtmosphere.SkyViewLut);
+            cloudMaterial.SetFloat("_AtmScreenGamma", SkyAtmosphere.ScreenGamma(todSky.SunDirection.y));
 
-            // Transmittance LUT: the high clouds are lit by the sun as seen at THEIR altitude (still lit after
-            // the ground's sunset). Independent of the ambient toggle; falls back to the ground sun when off.
+            // Transmittance LUT: the clouds are lit by the sun as seen at THEIR altitude (still lit after the
+            // ground's sunset). Independent of the ambient toggle; falls back to the ground sun when off.
             bool atmSun = SkyAtmosphere.Ready && SkyAtmosphere.TransLut != null;
             cloudMaterial.SetFloat("_UseAtmosphereSun", atmSun ? 1f : 0f);
             if (atmSun)
@@ -492,8 +550,22 @@ namespace CloudSix.Source
             float dayTransition = Mathf.InverseLerp(-0.1f, 0.1f, sunHeight);
             Color dayHaze = todSky.SunSkyColor;
             Color nightHaze = todSky.MoonSkyColor;
-            Color finalHaze = Color.Lerp(nightHaze, dayHaze, dayTransition);
+            Color finalHaze = NightLight.Undimmed(Color.Lerp(nightHaze, dayHaze, dayTransition));
             cloudMaterial.SetColor("_HazeColor", finalHaze);
+        }
+
+        // The moon's light on the clouds. The game's own moon light only gives how much of it there is (its height, the
+        // fog); its strength and colour are set so that clouds facing the moon come out as bright and as neutral as the
+        // moonlit snow on the ground, and it follows the phase.
+        private const float MoonLightGain = 14f;
+        private static readonly Vector3 MoonLightTint = new Vector3(0.94f, 1f, 1.1f);
+
+        private static Vector4 MoonLight(TOD_Sky todSky)
+        {
+            Color game = NightLight.Undimmed(todSky.MoonLightColor);
+            float brightness = 0.2126f * game.r + 0.7152f * game.g + 0.0722f * game.b;
+            float litShare = 0.5f - 0.5f * Vector3.Dot(todSky.LocalSunDirection.normalized, todSky.LocalMoonDirection.normalized);
+            return MoonLightTint * (brightness * litShare * MoonLightGain);
         }
 
         private static void CalculateIntensities(TOD_Sky todSky, out float sunIntensity, out float moonIntensity)

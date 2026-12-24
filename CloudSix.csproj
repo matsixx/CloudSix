@@ -6,7 +6,7 @@
     <Nullable>disable</Nullable>
     <Authors>matsix</Authors>
     <Copyright>Copyright (C) 2026 matsix. Licensed under the GNU GPL v3.</Copyright>
-    <AssemblyVersion>4.0.5</AssemblyVersion>
+    <AssemblyVersion>4.0.6</AssemblyVersion>
     <FileVersion>$(AssemblyVersion)</FileVersion>
     <Configurations>Debug;Release;Package</Configurations>
     <Version>$(AssemblyVersion)</Version>
@@ -35,6 +35,7 @@
 
   <ItemGroup>
     <Compile Remove="FikaSync\**\*.cs" />
+    <EmbeddedResource Include="Data\stars.bin" LogicalName="CloudSix.Data.stars.bin" />
   </ItemGroup>
 
   <ItemGroup>
@@ -84,6 +85,9 @@
     </Reference>
     <Reference Include="UnityEngine.InputLegacyModule">
       <HintPath>..\..\EscapeFromTarkov_Data\Managed\UnityEngine.InputLegacyModule.dll</HintPath>
+    </Reference>
+    <Reference Include="UnityEngine.TerrainModule">
+      <HintPath>..\..\EscapeFromTarkov_Data\Managed\UnityEngine.TerrainModule.dll</HintPath>
     </Reference>
     <Reference Include="UnityEngine.TextRenderingModule, Version=0.0.0.0, Culture=neutral, processorArchitecture=MSIL">
       <SpecificVersion>False</SpecificVersion>

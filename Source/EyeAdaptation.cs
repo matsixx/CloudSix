@@ -7,7 +7,6 @@
 // See LICENSE.txt for the full license, or <https://www.gnu.org/licenses/>.
 
 using EFT.EnvironmentEffect;
-using EFT.Weather;
 using System;
 using UnityEngine;
 using UnityEngine.Rendering;
@@ -21,7 +20,8 @@ namespace CloudSix.Source
     // through its limits (lower = upper = our exposure), the mechanism World Exposure already uses.
     //
     // Meter: Unreal's histogram mode - drop the darkest/brightest 10%, average the LOG luminance of the rest -
-    // with sky pixels (far depth) weighted down (HDRP/Unreal metering-mask idea).
+    // with sky pixels (far depth) weighted down (HDRP/Unreal metering-mask idea) and the player's own gun and arms
+    // (near depth) left out: a dark gun going out of view must not dim the world.
     // Response: stops against a FIXED daylight reference (Daylight Brightness: an ordinary daytime outdoor view,
     // a setting - measured on demand, never by itself), so the same view always gets the same exposure: interiors, dawn and dusk brighten, bright views
     // dim, by Adaptation Strength within the Max limits. (Until 2026-10-14 the reference was learned - a 90 s
@@ -29,26 +29,26 @@ namespace CloudSix.Source
     // looked at, on interiors the game does not flag, and kept dawn at World Exposure.)
     internal static class EyeAdaptation
     {
-        private const int MeterW = 512, MeterH = 256, MeterMip = 4;   // read back 32x16 block averages
-        private const int GridW = 32, GridH = 16, GridN = GridW * GridH;
+        private const int MeterW = 512, MeterH = 256, MeterMip = 3;      // read back as 64x32 cells
+        private const int CellW = 64, CellH = 32, CellN = CellW * CellH;
+        private const int GridW = 32, GridH = 16, GridN = GridW * GridH; // the histogram's blocks, 2x2 cells each
+        private const int CellsPerBlock = CellW / GridW;
         private const float DarkenRate = 3f, BrightenRate = 1f;   // 1/s (Unreal: 3 toward bright, 1 toward dark)
         private const float MeasureSeconds = 10f;                  // readings averaged into the daylight reference
         private const float StaleAfter = 0.5f;                     // s without a new reading: back to World Exposure
         private const float LostAfter = 1f;                        // s a readback may take before it is given up
 
-        // VR hidden-area mask: SteamVR blacks out the corners the lenses never show (~25 % of each eye on an
-        // Index), depth AT the near plane. More than the 10 % dark trim, so those black blocks read as a dark scene
-        // and brightened everything. Depth is read 4x4 per block to know each block's visible share.
-        private const int MaskSub = 4;
-        private const float MaskRawCut = 0.5f;   // reversed-Z raw depth at 2x the near plane
-        private static RenderTexture maskRT;
-        private static readonly float[] maskDepth = new float[GridN * MaskSub * MaskSub];
-        private static readonly float[] visible = new float[GridN];
-        private static float maskedFrac;
-        private static bool maskRequested, maskLogged;
-        // diagnostic (EyeLog line + one size line): what the mask's depth actually holds
-        private static float maskMin, maskMax;
-        private static int maskNear, maskNear99, maskFar;
+        // Closer than this = the player's own gun and arms (m): not metered. When that leaves too little of the view
+        // (up against a wall) it counts again: fully at NearCountsAt of the view left, not at all from NearIgnoredAt.
+        private const float GunReach = 1f;
+        private const float NearCountsAt = 0.1f, NearIgnoredAt = 0.4f;
+        // What the gun covers counts as the rest of its row (it mostly hides ground: left out, the sky would weigh
+        // more). A row with less than this showing is only made up to 1 / this.
+        private const float LeastRowShown = 0.25f;
+
+        // VR hidden-area mask: SteamVR blacks out the corners the lenses never show (~25 % of each eye on an Index),
+        // drawn ~1.01x the near plane out. Closer than 2x the near plane is the mask, never metered.
+        private const float MaskNearPlanes = 2f;
 
         private static RenderTexture meterRT, depthRT;
         private static PrismEffects prism;
@@ -56,10 +56,16 @@ namespace CloudSix.Source
         private static int pendingParts, generation;
         private static float pendingSince;
         private static int lastMeterFrame = -1;
-        private static float skyDepthThreshold;
+        private static float skyRaw, gunRaw, maskRaw;   // raw depth of the limits, as reversed Z (1 = the near plane)
 
-        private static readonly float[] lum = new float[GridN];
-        private static readonly float[] depth = new float[GridN];
+        private static readonly float[] cellColor = new float[CellN * 4];
+        private static readonly float[] cellDepth = new float[CellN];
+        private const byte Sky = 1, Gun = 2, Masked = 4;
+        private static readonly byte[] cellKind = new byte[CellN];
+        private static readonly byte[] rowKind = new byte[CellN];
+        private static readonly float[] worldLum = new float[GridN], worldWeight = new float[GridN];
+        private static readonly float[] nearLum = new float[GridN];
+        private static readonly int[] nearCells = new int[GridN], rowShown = new int[GridH];
         private static readonly float[] sortLum = new float[GridN];
         private static readonly float[] sortW = new float[GridN];
 
@@ -67,8 +73,7 @@ namespace CloudSix.Source
         private static int readings, readingsUsed;
         private static float lastReadingTime = -1f;
         private static float meteredLog2, currentStops, lastTarget;
-        private static float sunDegrees, sunlight, maxBrighten;   // this frame's sun height, sunlight share, brighten limit (the log line)
-        private static float skyFrac, skyRowsLow, skyRowsHigh;
+        private static float skyFrac, skyRowsLow, skyRowsHigh, gunFrac, maskedFrac, nearCounts;
         private static bool lastHadDepth;
         private static float lastLogTime, firstUpdateTime = -1f;
         private static bool warnedNoMeter, warnedStale;
@@ -136,7 +141,7 @@ namespace CloudSix.Source
                     filterMode = FilterMode.Bilinear,
                     wrapMode = TextureWrapMode.Clamp
                 };
-                depthRT = new RenderTexture(GridW, GridH, 0, RenderTextureFormat.RFloat, RenderTextureReadWrite.Linear)
+                depthRT = new RenderTexture(CellW, CellH, 0, RenderTextureFormat.RFloat, RenderTextureReadWrite.Linear)
                 {
                     name = "CloudSix Exposure Meter Depth",
                     filterMode = FilterMode.Point,
@@ -150,58 +155,44 @@ namespace CloudSix.Source
 
             Texture depthTex = Shader.GetGlobalTexture("_CameraDepthTexture");
             depthRequested = depthTex != null;
-            maskRequested = false;
             if (depthRequested)
             {
                 Graphics.Blit(depthTex, depthRT);
-                // Sky = beyond 98% of the far plane. Raw depth there is ~0 with reversed Z (D3D11), ~1 otherwise.
                 Camera cam = instance.GetComponent<Camera>();
-                float nearOverFar = cam != null ? cam.nearClipPlane / Mathf.Max(cam.farClipPlane, 1f) : 1e-5f;
-                skyDepthThreshold = 0.02f * nearOverFar;
-                // VR only (flatscreen has no mask, so nothing changes there)
-                maskRequested = cam != null && cam.stereoEnabled;
+                float near = cam != null ? cam.nearClipPlane : 0.01f, far = Mathf.Max(cam != null ? cam.farClipPlane : 1000f, 1f);
+                skyRaw = 0.02f * near / far;   // beyond 98 % of the far plane
+                gunRaw = RawDepth(GunReach, near, far);
+                maskRaw = RawDepth(MaskNearPlanes * near, near, far);
                 LogMeterSetupOnChange(source, depthTex, cam);
-                if (maskRequested)
-                {
-                    if (maskRT == null)
-                        maskRT = new RenderTexture(GridW * MaskSub, GridH * MaskSub, 0, RenderTextureFormat.RFloat, RenderTextureReadWrite.Linear)
-                        {
-                            name = "CloudSix Exposure Meter Mask",
-                            filterMode = FilterMode.Point,
-                            wrapMode = TextureWrapMode.Clamp
-                        };
-                    Graphics.Blit(depthTex, maskRT);
-                }
             }
             RenderTexture.active = prevActive;
 
             pending = true;
             pendingSince = Time.unscaledTime;
             requestFailed = false;
-            pendingParts = 1 + (depthRequested ? 1 : 0) + (maskRequested ? 1 : 0);
+            pendingParts = depthRequested ? 2 : 1;
             int g = ++generation;
             ReadbackAnswers answer = readbackAnswers[g & (ReadbackAnswerSlots - 1)];
             answer.Generation = g;
             AsyncGPUReadback.Request(meterRT, MeterMip, TextureFormat.RGBAFloat, answer.Color);
             if (depthRequested)
                 AsyncGPUReadback.Request(depthRT, 0, TextureFormat.RFloat, answer.Depth);
-            if (maskRequested)
-                AsyncGPUReadback.Request(maskRT, 0, TextureFormat.RFloat, answer.Mask);
         }
 
-        // One reading's three answers, bound once (a lambda per request was three closures a reading). A ring of
+        private static float RawDepth(float distance, float near, float far) => near * (far - distance) / (distance * (far - near));
+
+        // One reading's two answers, bound once (a lambda per request was a closure each, every reading). A ring of
         // them, so an answer that comes after its reading was given up still carries its own, old generation.
         private const int ReadbackAnswerSlots = 4;   // a power of two
         private sealed class ReadbackAnswers
         {
             public int Generation;
-            public readonly Action<AsyncGPUReadbackRequest> Color, Depth, Mask;
+            public readonly Action<AsyncGPUReadbackRequest> Color, Depth;
 
             public ReadbackAnswers()
             {
                 Color = request => OnColor(request, Generation);
                 Depth = request => OnDepth(request, Generation);
-                Mask = request => OnMask(request, Generation);
             }
         }
         private static readonly ReadbackAnswers[] readbackAnswers =
@@ -236,102 +227,22 @@ namespace CloudSix.Source
                                      $"camera {(hasCamera ? cameraWidth + "x" + cameraHeight + " rect " + cameraRect : "none")}, stereo {stereo}");
         }
 
-        private static void OnMask(AsyncGPUReadbackRequest r, int g)
+        private static void OnColor(AsyncGPUReadbackRequest r, int g) => Received(r, g, cellColor);
+        private static void OnDepth(AsyncGPUReadbackRequest r, int g) => Received(r, g, cellDepth);
+
+        private static void Received(AsyncGPUReadbackRequest r, int g, float[] into)
         {
             if (!pending || g != generation)
                 return;
             if (r.hasError)
-            {
                 requestFailed = true;
-            }
             else
             {
                 var d = r.GetData<float>();
-                if (d.Length < maskDepth.Length)
-                    requestFailed = true;
+                if (d.Length == into.Length)
+                    d.CopyTo(into);
                 else
-                    d.CopyTo(maskDepth);
-            }
-            PartDone();
-        }
-
-        // Share of each block the mask leaves visible (1 everywhere without the mask). The mask is drawn ~1.01x the
-        // near plane out (raw 0.991 with reversed Z, measured 2026-10-19 on an Index); the nearest real surface read
-        // 0.014 (~72 cm). Anything closer than 2x the near plane (raw 0.5, 2 cm) is the mask.
-        private static void ComputeVisible(bool haveMask, bool reversedZ)
-        {
-            int masked = 0;
-            for (int by = 0; by < GridH; by++)
-                for (int bx = 0; bx < GridW; bx++)
-                {
-                    int n = 0;
-                    if (haveMask)
-                        for (int sy = 0; sy < MaskSub; sy++)
-                            for (int sx = 0; sx < MaskSub; sx++)
-                            {
-                                float d = maskDepth[(by * MaskSub + sy) * GridW * MaskSub + bx * MaskSub + sx];
-                                if (reversedZ ? d >= MaskRawCut : d <= 1f - MaskRawCut) n++;
-                            }
-                    masked += n;
-                    visible[by * GridW + bx] = 1f - n / (float)(MaskSub * MaskSub);
-                }
-            maskedFrac = masked / (float)maskDepth.Length;
-            if (haveMask)
-            {
-                maskMin = float.MaxValue; maskMax = float.MinValue; maskNear = maskNear99 = maskFar = 0;
-                foreach (float d in maskDepth)
-                {
-                    if (d < maskMin) maskMin = d;
-                    if (d > maskMax) maskMax = d;
-                    float near = reversedZ ? d : 1f - d;   // 1 = at the near plane
-                    if (near >= 0.9999f) maskNear++;
-                    if (near >= 0.99f) maskNear99++;
-                    if (near <= 0.0001f) maskFar++;
-                }
-            }
-            if (haveMask && !maskLogged && maskedFrac > 0.05f)
-            {
-                maskLogged = true;
-                Plugin.LogDetail($"[CloudSix] Eye adaptation: VR hidden-area mask detected - {maskedFrac:P0} of the image is masked and left out of the meter");
-            }
-        }
-
-        private static void OnColor(AsyncGPUReadbackRequest r, int g)
-        {
-            if (!pending || g != generation)
-                return;
-            if (r.hasError)
-            {
-                requestFailed = true;
-            }
-            else
-            {
-                var d = r.GetData<float>();
-                if (d.Length < GridN * 4)
                     requestFailed = true;
-                else
-                    for (int i = 0; i < GridN; i++)   // Prism's own luminance weights
-                        lum[i] = 0.22f * d[i * 4] + 0.707f * d[i * 4 + 1] + 0.071f * d[i * 4 + 2];
-            }
-            PartDone();
-        }
-
-        private static void OnDepth(AsyncGPUReadbackRequest r, int g)
-        {
-            if (!pending || g != generation)
-                return;
-            if (r.hasError)
-            {
-                requestFailed = true;
-            }
-            else
-            {
-                var d = r.GetData<float>();
-                if (d.Length < GridN)
-                    requestFailed = true;
-                else
-                    for (int i = 0; i < GridN; i++)
-                        depth[i] = d[i];
             }
             PartDone();
         }
@@ -341,52 +252,125 @@ namespace CloudSix.Source
             if (--pendingParts > 0)
                 return;
             pending = false;
-            if (!requestFailed)
-                Analyze(depthRequested);
+            if (requestFailed)
+                return;
+            lastHadDepth = depthRequested;
+            if (!LogAverage(depthRequested, SystemInfo.usesReversedZBuffer, Mathf.Clamp01(CloudConfig.EyeSkyInfluence.Value), out float? log2))
+                return;
+            lastReadingTime = Time.unscaledTime;
+            if (log2 == null)
+                return;   // nothing but sky and the sky doesn't count: the last reading still stands
+            meteredLog2 = log2.Value;
+            hasReading = true;
+            readings++;
         }
 
-        private static void Analyze(bool haveDepth)
+        // What each cell shows; a cell beside the gun or the mask counts as it too (their edges cross cells).
+        private static void SortCells(bool haveDepth, bool reversedZ)
         {
-            float skyInfluence = Mathf.Clamp01(CloudConfig.EyeSkyInfluence.Value);
-            bool reversedZ = SystemInfo.usesReversedZBuffer;
-            ComputeVisible(haveDepth && maskRequested, reversedZ);
-            int n = 0, valid = 0, sky = 0, skyLow = 0, skyHigh = 0;
-            float wTotal = 0f;
-            for (int i = 0; i < GridN; i++)
+            if (!haveDepth)
             {
-                float l = lum[i];
+                Array.Clear(cellKind, 0, CellN);
+                return;
+            }
+            for (int i = 0; i < CellN; i++)
+            {
+                float raw = reversedZ ? cellDepth[i] : 1f - cellDepth[i];
+                rowKind[i] = raw >= maskRaw ? Masked : raw >= gunRaw ? Gun : raw < skyRaw ? Sky : (byte)0;
+            }
+            for (int y = 0; y < CellH; y++)
+                for (int x = 0; x < CellW; x++)
+                {
+                    int i = y * CellW + x, near = rowKind[i];
+                    if (x > 0) near |= rowKind[i - 1];
+                    if (x < CellW - 1) near |= rowKind[i + 1];
+                    cellKind[i] = (byte)(rowKind[i] & Sky | near & (Gun | Masked));
+                }
+            // then up and down, each cell from its neighbours before they were spread
+            for (int x = 0; x < CellW; x++)
+            {
+                int above = 0;
+                for (int i = x; i < CellN; i += CellW)
+                {
+                    int own = cellKind[i] & (Gun | Masked), below = i + CellW < CellN ? cellKind[i + CellW] & (Gun | Masked) : 0;
+                    cellKind[i] = (byte)(cellKind[i] | above | below);
+                    above = own;
+                }
+            }
+        }
+
+        // The view's log average luminance (log2). False = nothing readable; null = only sky, and that doesn't count.
+        private static bool LogAverage(bool haveDepth, bool reversedZ, float skyInfluence, out float? log2)
+        {
+            log2 = null;
+            SortCells(haveDepth, reversedZ);
+            int valid = 0, gun = 0, masked = 0, skyLow = 0, skyHigh = 0;
+            Array.Clear(worldLum, 0, GridN);
+            Array.Clear(worldWeight, 0, GridN);
+            Array.Clear(nearLum, 0, GridN);
+            Array.Clear(nearCells, 0, GridN);
+            Array.Clear(rowShown, 0, GridH);
+            for (int i = 0; i < CellN; i++)
+            {
+                int kind = cellKind[i];
+                if ((kind & Masked) != 0)
+                {
+                    masked++;
+                    continue;
+                }
+                // Prism's own luminance weights
+                float l = 0.22f * cellColor[i * 4] + 0.707f * cellColor[i * 4 + 1] + 0.071f * cellColor[i * 4 + 2];
                 if (!(l >= 0f) || float.IsInfinity(l))   // NaN fails the comparison
                     continue;
-                // Mostly mask = no scene to meter. Otherwise the block mean over its visible part (the masked
-                // pixels are black), counted by how much of it is visible.
-                float vis = visible[i];
-                if (vis < 0.25f)
-                    continue;
-                l /= vis;
                 valid++;
-                bool isSky = haveDepth && (reversedZ ? depth[i] < skyDepthThreshold : depth[i] > 1f - skyDepthThreshold);
-                if (isSky)
+                int block = i / CellW / CellsPerBlock * GridW + i % CellW / CellsPerBlock;
+                if ((kind & Gun) != 0)
                 {
-                    sky++;
-                    if (i < GridN / 2) skyLow++; else skyHigh++;
-                }
-                float w = (isSky ? skyInfluence : 1f) * vis;
-                if (w <= 0f)
+                    gun++;
+                    nearLum[block] += l;
+                    nearCells[block]++;
                     continue;
-                sortLum[n] = Mathf.Max(l, 1e-5f);
-                sortW[n] = w;
-                wTotal += w;
-                n++;
+                }
+                float w = 1f;
+                if ((kind & Sky) != 0)
+                {
+                    w = skyInfluence;
+                    if (i < CellN / 2) skyLow++; else skyHigh++;
+                }
+                rowShown[block / GridW]++;
+                worldLum[block] += w * l;
+                worldWeight[block] += w;
             }
+            maskedFrac = masked / (float)CellN;
             if (valid == 0)
-                return;
-            skyFrac = (float)sky / valid;
-            skyRowsLow = skyLow / (GridN * 0.5f);
-            skyRowsHigh = skyHigh / (GridN * 0.5f);
-            lastHadDepth = haveDepth;
-            lastReadingTime = Time.unscaledTime;
-            if (n < 8 || wTotal <= 0f)
-                return;   // nothing but sky and the sky doesn't count: the last reading still stands
+                return false;
+            gunFrac = (float)gun / valid;
+            skyFrac = (float)(skyLow + skyHigh) / valid;
+            skyRowsLow = skyLow / (CellN * 0.5f);
+            skyRowsHigh = skyHigh / (CellN * 0.5f);
+            nearCounts = Mathf.InverseLerp(NearIgnoredAt, NearCountsAt, 1f - gunFrac);
+
+            int n = 0;
+            float wTotal = 0f;
+            for (int row = 0; row < GridH; row++)
+            {
+                float covered = 0f, shown = rowShown[row];
+                for (int block = row * GridW; block < (row + 1) * GridW; block++)
+                    covered += nearCells[block];
+                float fill = covered > 0f ? 1f + (1f - nearCounts) * covered / Mathf.Max(shown, LeastRowShown * (shown + covered)) : 1f;
+                for (int block = row * GridW; block < (row + 1) * GridW; block++)
+                {
+                    float w = fill * worldWeight[block] + nearCounts * nearCells[block];
+                    if (w <= 0f)
+                        continue;
+                    sortLum[n] = Mathf.Max((fill * worldLum[block] + nearCounts * nearLum[block]) / w, 1e-5f);
+                    sortW[n] = w;
+                    wTotal += w;
+                    n++;
+                }
+            }
+            if (n < 8)
+                return true;
 
             // Histogram window: discard the darkest and brightest 10% (by weight), log-average what is left.
             Array.Sort(sortLum, sortW, 0, n);
@@ -401,11 +385,9 @@ namespace CloudSix.Source
                 sum += wIn * Mathf.Log(sortLum[k]);
                 wsum += wIn;
             }
-            if (wsum <= 0f)
-                return;
-            meteredLog2 = sum / wsum * 1.442695f;   // ln -> log2
-            hasReading = true;
-            readings++;
+            if (wsum > 0f)
+                log2 = sum / wsum * 1.442695f;   // ln -> log2
+            return true;
         }
 
         // Measure Daylight Brightness Now: the log average of MeasureSeconds of readings becomes the reference.
@@ -442,34 +424,21 @@ namespace CloudSix.Source
             CloudConfig.EyeDaylight.Value = reference;
             var tod = MonoBehaviourSingleton<TOD_Sky>.Instance;
             Plugin.MyLog.LogInfo($"[CloudSix] Eye adaptation: Daylight Brightness measured = {reference:0.00} (log2 luminance), " +
-                                 $"sun {(tod != null ? Mathf.Asin(Mathf.Clamp(tod.SunDirection.y, -1f, 1f)) * Mathf.Rad2Deg : 0f):0} deg up. Views this bright get exactly World Exposure.");
+                                 $"sun {SunDegrees(tod):0} deg up. Views this bright get exactly World Exposure.");
             CloudConfig.EyeMeasureNow.Value = false;
             measuringManual = false;
             measureSum = measureTime = 0f;
         }
 
-        // The sun's light now against the same light at full day, 0..1. The game has one directional light: the sun's
-        // until it is ~17 deg below the horizon (faded to 0 by then), the moon's after that (TOD_Sky.IsNight), which
-        // does not count - a clear moonlit night read 39 % of full day.
-        // Light = intensity x colour: TOD_Sky sets the intensity, ToDController the colour (its gradient by sun
-        // height, desaturated by fog). Full day is taken under the current fog, so fog and overcast do not count as
-        // night. No sky = daytime; nothing to compare to (light or gradient missing, fog thick enough to leave no
-        // direct light at any hour) = the sun-height ramp, +6 deg -> -6 deg.
-        private static float SunlightShare(TOD_Sky tod)
+        internal static float SunDegrees(TOD_Sky tod) =>
+            tod != null ? Mathf.Asin(Mathf.Clamp(tod.SunDirection.y, -1f, 1f)) * Mathf.Rad2Deg : 90f;
+
+        // One frame of the eye's own easing. NightLight eases with it too, so the dimming and the eye cancel out.
+        internal static float Ease(float current, float target)
         {
-            if (tod == null) return 1f;
-            if (tod.IsNight) return 0f;
-            float sunHeightRamp = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(-6f, 6f, sunDegrees));
-            var timeOfDay = WeatherController.Instance != null ? WeatherController.Instance.TimeOfDayController : null;
-            Light light = tod.Components != null ? tod.Components.LightSource : null;
-            Gradient lightColor = timeOfDay != null ? CustomCloudController.VanillaLightColor(timeOfDay) : null;
-            if (light == null || lightColor == null) return sunHeightRamp;
-            float clearSky = tod.ClearSky;
-            float fullDayLight = tod.Day.LightIntensity * clearSky
-                               * ToDController.SaturateColor(lightColor.Evaluate(1f), clearSky).maxColorComponent;
-            if (fullDayLight < 1e-4f) return sunHeightRamp;
-            float lightNow = light.isActiveAndEnabled ? light.intensity * light.color.maxColorComponent : 0f;
-            return Mathf.Clamp01(lightNow / fullDayLight);
+            float dt = Mathf.Min(Time.unscaledDeltaTime, 0.25f);
+            float rate = (target < current ? DarkenRate : BrightenRate) * Mathf.Max(CloudConfig.EyeSpeed.Value, 0.01f);
+            return current + (target - current) * (1f - Mathf.Exp(-dt * rate));
         }
 
         // Once per frame, before rendering: the exposure multiplier to hand Prism (both eyes get the same one).
@@ -481,7 +450,6 @@ namespace CloudSix.Source
                 firstUpdateTime = now;
             var env = EnvironmentManager.Instance;
             bool thermal = env != null && env.IsMainThermalVisionOn;
-            float dt = Mathf.Min(Time.unscaledDeltaTime, 0.25f);
 
             if (!hasReading && !warnedNoMeter && now - firstUpdateTime > 10f)
             {
@@ -504,24 +472,21 @@ namespace CloudSix.Source
                 MeasureDaylight(now);
 
             float reference = CloudConfig.EyeDaylight.Value;
-            // The reference is a daytime view, so every darker hour reads darker than it: the brighten limit follows
-            // how much light the game's sun gives right now (the sun height alone called a sun with no light left "day").
+            // The same rule at every hour. It would lift a night to a grey day, so NightLight dims the night by what the
+            // eye gives back - only while it does (the thermal image is not the scene we metered).
             var tod = MonoBehaviourSingleton<TOD_Sky>.Instance;
-            sunDegrees = tod != null ? Mathf.Asin(Mathf.Clamp(tod.SunDirection.y, -1f, 1f)) * Mathf.Rad2Deg : 90f;
-            sunlight = SunlightShare(tod);
-            maxBrighten = Mathf.Lerp(Mathf.Max(CloudConfig.EyeMaxBrightenNight.Value, 0f),
-                                     Mathf.Max(CloudConfig.EyeMaxBrighten.Value, 0f), sunlight);
+            bool adapts = fresh && !thermal;
+            NightLight.Update(tod, adapts);
             float target = 0f;
-            if (fresh && !thermal)   // the thermal image is not the scene we metered
+            if (adapts)
             {
                 float strength = Mathf.Clamp01(CloudConfig.EyeStrength.Value);
                 target = Mathf.Clamp((reference - meteredLog2) * strength,
-                                     -Mathf.Max(CloudConfig.EyeMaxDarken.Value, 0f), maxBrighten);
+                                     -Mathf.Max(CloudConfig.EyeMaxDarken.Value, 0f), Mathf.Max(CloudConfig.EyeMaxBrighten.Value, 0f));
             }
             lastTarget = target;
 
-            float rate = (target < currentStops ? DarkenRate : BrightenRate) * Mathf.Max(CloudConfig.EyeSpeed.Value, 0.01f);
-            currentStops += (target - currentStops) * (1f - Mathf.Exp(-dt * rate));
+            currentStops = Ease(currentStops, target);
             float exposure = worldExposure * Mathf.Pow(2f, currentStops);
 
             if (CloudConfig.EyeLog.Value && now - lastLogTime >= 1f)
@@ -531,8 +496,8 @@ namespace CloudSix.Source
                 string refText = $"daylight {reference:0.00}";
                 string measuring = measureTime > 0f ? $" | measuring daylight {measureTime:0.0}/{MeasureSeconds:0} s" : "";
                 Plugin.MyLog.LogInfo($"[CloudSix] EyeAdapt: scene {meteredLog2:0.00} {refText} (log2 luminance) | target {target:+0.00;-0.00} now {currentStops:+0.00;-0.00} stops -> exposure {exposure:0.00} | " +
-                                     $"sun {sunDegrees:0} deg, sunlight {sunlight:P0} of full day, brighten limit {maxBrighten:0.00} | " +
-                                     $"reading {(hasReading ? (now - lastReadingTime).ToString("0.00") + " s old" : "none")} | sky {skyFrac:P0} (rows 0-7 {skyRowsLow:P0}, rows 8-15 {skyRowsHigh:P0}) depth={(lastHadDepth ? "yes" : "NO")} | VR mask {maskedFrac:P0} (asked {maskRequested}, raw {maskMin:0.#####}..{maskMax:0.#####}, at near {maskNear} / >=0.99 {maskNear99} / at far {maskFar} of {maskDepth.Length}) | game says {(outdoor ? "outdoor" : "indoor")}{measuring}");
+                                     $"sun {SunDegrees(tod):0} deg, sunlight {NightLight.Sunlight:P0} of full day, night light x{NightLight.Factor:0.00} | " +
+                                     $"reading {(hasReading ? (now - lastReadingTime).ToString("0.00") + " s old" : "none")} | sky {skyFrac:P0} (rows 0-7 {skyRowsLow:P0}, rows 8-15 {skyRowsHigh:P0}) depth={(lastHadDepth ? "yes" : "NO")} | gun and arms {gunFrac:P0} (counted {nearCounts:P0}) | VR mask {maskedFrac:P0} | game says {(outdoor ? "outdoor" : "indoor")}{measuring}");
             }
             return exposure;
         }

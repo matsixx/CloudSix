@@ -63,7 +63,7 @@ namespace CloudSix.Source
         public static ConfigEntry<float> WorldExposure;
         public static ConfigEntry<float> EyeStrength;
         public static ConfigEntry<float> EyeMaxBrighten;
-        public static ConfigEntry<float> EyeMaxBrightenNight;
+        public static ConfigEntry<float> NightLightLevel;
         public static ConfigEntry<float> EyeMaxDarken;
         public static ConfigEntry<float> EyeSkyInfluence;
         public static ConfigEntry<float> EyeSpeed;
@@ -154,10 +154,7 @@ namespace CloudSix.Source
 
         // Godrays
         public static ConfigEntry<float> GodrayStrength;
-        public static ConfigEntry<float> GodrayDensity;
-        public static ConfigEntry<float> GodrayFadeBottom;
         public static ConfigEntry<float> GodrayMaxDist;
-        public static ConfigEntry<float> GodrayGlowFloor;
         public static ConfigEntry<int> GodraySteps;
 
         // Compatibility
@@ -169,11 +166,18 @@ namespace CloudSix.Source
 
         // High Clouds
         public static ConfigEntry<float> HighCloudHeight;
-        public static ConfigEntry<float> HighCloudCoverage;
+        public static ConfigEntry<float> HighCloudAmount;
         public static ConfigEntry<float> HighCloudOpacity;
         public static ConfigEntry<float> HighCloudTiling;
         public static ConfigEntry<float> HighCloudStretch;
         public static ConfigEntry<float> HighCloudHalo;
+        public static ConfigEntry<float> HighCloudMoonlight;
+
+        // Altocumulus
+        public static ConfigEntry<float> AltocumulusAmount;
+        public static ConfigEntry<float> AltocumulusHeight;
+        public static ConfigEntry<float> AltocumulusSize;
+        public static ConfigEntry<float> AltocumulusDensity;
 
         // Sky / Atmosphere (physically-based Hillaire sky that replaces TOD's dome)
         public static ConfigEntry<bool> CustomSky;
@@ -181,18 +185,19 @@ namespace CloudSix.Source
         public static ConfigEntry<bool> GroundLightingFromSky;
         public static ConfigEntry<float> GroundLightingStrength;
         public static ConfigEntry<float> AtmExposure;
+        public static ConfigEntry<float> AtmScreenConversion;
         public static ConfigEntry<float> AtmRayleigh;
         public static ConfigEntry<float> AtmMie;
         public static ConfigEntry<float> AtmOzone;
         public static ConfigEntry<float> AtmMieG;
         public static ConfigEntry<float> AtmGroundAlbedo;
+        public static ConfigEntry<bool> GroundFromSeason;
+        public static ConfigEntry<float> GroundBrightness;
         public static ConfigEntry<float> AtmWeatherHaze;
         public static ConfigEntry<float> AtmMoonBrightness;
         public static ConfigEntry<bool> AtmDither;
         public static ConfigEntry<bool> Stars;
         public static ConfigEntry<float> StarBrightness;
-        public static ConfigEntry<float> StarDensity;
-        public static ConfigEntry<float> StarProbability;
         public static ConfigEntry<float> StarTwinkle;
         public static ConfigEntry<float> MilkyWay;
         public static ConfigEntry<EAtmDebug> AtmDebug;
@@ -215,13 +220,10 @@ namespace CloudSix.Source
             }
         }
 
-        // A config written under a different value is cleared, so players get changed defaults. Bump it ONLY
-        // when a default changes; tying it to the plugin version reset everyone's tuning on every release.
-        private const string ConfigFormatVersion = "4.0.5";
-
         public static void Bind(ConfigFile config)
         {
-            string currentVersion = ConfigFormatVersion;
+            // Every release clears the config, so players get the new look and no old value stays behind.
+            string currentVersion = MetadataHelper.GetMetadata(typeof(Plugin)).Version.ToString();
             var version = config.Bind("Internal", "ConfigVersion", "", "Do not modify");
 
             if (version == null || version.Value != currentVersion)
@@ -240,16 +242,16 @@ namespace CloudSix.Source
 
             EyeAdaptation = config.Bind("Bonus", "Disable Eye Adaptation", false, "On = fixed exposure (World Exposure). Off = CloudSix eye adaptation: interiors and dark areas brighten, bright views dim, around World Exposure. It replaces the game's own, which metered the sky and crushed the image under the custom sky.");
 
-            WorldExposure = config.Bind("Bonus", "World Exposure", 1f,
+            WorldExposure = config.Bind("Bonus", "World Exposure", 0.5f,
                 new ConfigDescription("Brighten/darken the exposure of your view", new AcceptableValueRange<float>(0, 2)));
 
             // Eye adaptation (only when Disable Eye Adaptation is off)
-            EyeStrength = config.Bind("Eye Adaptation", "Adaptation Strength", 0.5f,
+            EyeStrength = config.Bind("Eye Adaptation", "Adaptation Strength", 0.75f,
                 new ConfigDescription("How much of a brightness difference the eye makes up for. 0 = none (fixed exposure), 1 = fully evens every view out to the same brightness. 0.5 brightens a room that is 4x darker than outdoors by 2x.", new AcceptableValueRange<float>(0f, 1f)));
-            EyeMaxBrighten = config.Bind("Eye Adaptation", "Max Brighten Stops", 1f,
-                new ConfigDescription("The most the view may brighten in dark places, in stops (1 stop = 2x): 1 = up to twice as bright.", new AcceptableValueRange<float>(0f, 3f)));
-            EyeMaxBrightenNight = config.Bind("Eye Adaptation", "Max Brighten At Night", 0f,
-                new ConfigDescription("The same limit when the sun gives little or no light: the limit goes from Max Brighten Stops in full daylight down to this as the sun's light fades - dusk, the early morning before it comes back, night (moonlight does not count). 0 = those views stay at World Exposure, as dark as the game lights them (they are always darker than daylight, so they would otherwise always brighten).", new AcceptableValueRange<float>(0f, 3f)));
+            EyeMaxBrighten = config.Bind("Eye Adaptation", "Max Brighten Stops", 2f,
+                new ConfigDescription("The most the view may brighten in dark places, in stops (1 stop = 2x): 1 = up to twice as bright. It is only a limit: a view that is dark enough reaches it. The same at any hour, so a lamp-lit room looks the same at night as by day.", new AcceptableValueRange<float>(0f, 3f)));
+            NightLightLevel = config.Bind("Eye Adaptation", "Night Light", 0.5f,
+                new ConfigDescription("How bright the night is: moonlight, the night sky, moonlit clouds and stars together. 1 = as dark as the game makes it, 0.5 = half of that, 2 = twice that. It fades in as the sun's light goes. Lamps, fires and flashlights are not changed by it. Works with eye adaptation on or off.", new AcceptableValueRange<float>(0.1f, 2f)));
             EyeMaxDarken = config.Bind("Eye Adaptation", "Max Darken Stops", 1f,
                 new ConfigDescription("The most the view may dim when looking at something bright, in stops (1 stop = half).", new AcceptableValueRange<float>(0f, 3f)));
             EyeSkyInfluence = config.Bind("Eye Adaptation", "Sky Influence", 1f,
@@ -258,8 +260,8 @@ namespace CloudSix.Source
                 new ConfigDescription("How fast the eye adjusts. At 1 it dims in about a third of a second and brightens in about a second.", new AcceptableValueRange<float>(0.1f, 4f)));
             EyeLog = config.Bind("Eye Adaptation", "Log Eye Adaptation", false,
                 Adv("Write one line a second to the BepInEx log: measured brightness, sky share, and the exposure used. For tuning."));
-            EyeDaylight = config.Bind("Eye Adaptation", "Daylight Brightness", -3f,
-                new ConfigDescription("What the meter reads for an ordinary daytime outdoor view (log2 of luminance; -2 = clear sky mid-morning on Customs). Views this bright get exactly World Exposure; darker ones (interiors, dawn, dusk, night) brighten and brighter ones dim, by Adaptation Strength within the Max limits - the same view always gets the same exposure. It never changes by itself: type a value, or use Measure Daylight Brightness Now. Lower = everything that adapts is brighter, higher = darker.",
+            EyeDaylight = config.Bind("Eye Adaptation", "Daylight Brightness", -1.5f,
+                new ConfigDescription("What the meter reads for an ordinary daytime outdoor view (log2 of luminance; -2 = clear sky mid-morning on Customs). Views this bright get exactly World Exposure; darker ones (interiors, dawn, dusk, night) brighten and brighter ones dim, by Adaptation Strength within the Max limits - the same view always gets the same exposure. It never changes by itself: type a value, or use Measure Daylight Brightness Now. Higher = everything that adapts is brighter, lower = darker.",
                     new AcceptableValueRange<float>(-6f, 2f)));
             EyeMeasureNow = config.Bind("Eye Adaptation", "Measure Daylight Brightness Now", false,
                 Adv("Tick while outdoors in daylight, looking around normally (eye adaptation on): the next 10 seconds of readings become Daylight Brightness. Unticks itself."));
@@ -369,7 +371,7 @@ namespace CloudSix.Source
                 Adv("Extra light steps added on top of base", new AcceptableValueRange<int>(0, 16)));
 
             // Shape (advanced)
-            DensityMultiplier = config.Bind("Cloud Shape", "Density Multiplier", 3f,
+            DensityMultiplier = config.Bind("Cloud Shape", "Density Multiplier", 1f,
                 Adv("Density multiplier for opacity", new AcceptableValueRange<float>(0.1f, 100f)));
             NoiseTilingXZ = config.Bind("Cloud Shape", "Noise Tiling XZ", 2f,
                 Adv("Horizontal noise tiling", new AcceptableValueRange<float>(0.01f, 5f)));
@@ -418,19 +420,20 @@ namespace CloudSix.Source
             //  Adv("Overall cloud coverage", new AcceptableValueRange<float>(0.1f, 3f)));
 
             // Lighting (advanced)
-            Extinction = config.Bind("Cloud Lighting", "Extinction", 15f,
+            Extinction = config.Bind("Cloud Lighting", "Extinction", 60f,
                 Adv("Beer-Lambert extinction", new AcceptableValueRange<float>(0.001f, 100f)));
-            LightDensityScale = config.Bind("Cloud Lighting", "Light March Density", 3f,
+            LightDensityScale = config.Bind("Cloud Lighting", "Light March Density", 0.5f,
                 Adv("Density scale for light march", new AcceptableValueRange<float>(0.01f, 20f)));
             LongShadowStrength = config.Bind("Cloud Lighting", "Cloud-on-Cloud Shadow", 0.3f,
                 Adv("Let clouds cast long shadows on OTHER clouds (distant self-shadowing toward the sun), on " +
                     "top of the local self-shadow. Strongest at low sun (long dawn/dusk shadow bands across the " +
                     "deck); ~nothing at noon. 0 = off (local shadow only). Higher = deeper. Adds a few " +
                     "light-march samples, so it costs some GPU when on.", new AcceptableValueRange<float>(0f, 3f)));
-            LongShadowReach = config.Bind("Cloud Lighting", "Cloud Shadow Reach", 8000f,
-                Adv("How far (metres) the cloud-on-cloud shadow reaches along the sun direction. Larger = " +
-                    "distant clouds shadow nearer ones over a longer range (bigger bands); smaller = only close " +
-                    "neighbours.", new AcceptableValueRange<float>(1000f, 30000f)));
+            LongShadowReach = config.Bind("Cloud Lighting", "Cloud Shadow Reach", 30000f,
+                Adv("The furthest (metres) the cloud-on-cloud shadow looks toward the sun. It stops sooner where the " +
+                    "sunlight is already above the clouds, so a high value wastes nothing. Larger = distant clouds " +
+                    "shadow nearer ones over a longer range (bigger bands); smaller = only close neighbours.",
+                    new AcceptableValueRange<float>(1000f, 30000f)));
             ScatterForward = config.Bind("Cloud Lighting", "Forward Scatter", 0.9f,
                 Adv("Silver lining strength", new AcceptableValueRange<float>(0f, 0.99f)));
             ScatterBack = config.Bind("Cloud Lighting", "Back Scatter", 0.3f,
@@ -493,14 +496,14 @@ namespace CloudSix.Source
                     "Real cloud droplets barely absorb (~0.99), so the light builds up to bright WHITE tops. The " +
                     "old 0.5 threw that energy away (grey tops). Raise toward 0.99 for whiter, more thickly-lit " +
                     "clouds; lower for darker/thinner.", new AcceptableValueRange<float>(0.1f, 0.99f)));
-            MoonSilverLining = config.Bind("Cloud Lighting", "Moon Silver Lining", 0.1f,
+            MoonSilverLining = config.Bind("Cloud Lighting", "Moon Silver Lining", 0.03f,
                 Adv("Fine-tune on the moon's silver-lining rim (thin backlit cloud edges toward the moon). " +
                     "The rim's crispness comes from the corrected moon phase; this just scales its magnitude. " +
                     "1 = as-corrected; lower if too hot, higher for more punch; 0 = off.",
                     new AcceptableValueRange<float>(0f, 8f)));
             AlpenStrength = config.Bind("Cloud Lighting", "Alpenglow Strength", 0f,
                 Adv("Warm low-sun glow on cloud undersides at sunrise/sunset (0 = off)", new AcceptableValueRange<float>(0f, 8f)));
-            PowderStrength = config.Bind("Cloud Lighting", "Powder Strength", 5f,
+            PowderStrength = config.Bind("Cloud Lighting", "Powder Strength", 3.5f,
                 Adv("Dark-edge (powder) effect strength. 0 = no dark outline around cloud edges", new AcceptableValueRange<float>(0f, 10f)));
             PowderBase = config.Bind("Cloud Lighting", "Powder Base", 0.6f,
                 Adv("How much powder shows when NOT looking toward the sun. 0 = backlit edges only (removes the always-on edge outline)", new AcceptableValueRange<float>(0f, 1f)));
@@ -532,7 +535,7 @@ namespace CloudSix.Source
                 Adv("Soft halo strength around the mod's sun disc.", new AcceptableValueRange<float>(0f, 8f)));
             MoonDiscSize = config.Bind("Cloud Lighting", "Moon Disc Size (deg)", 2.2f,
                 Adv("Angular diameter of the mod's moon disc.", new AcceptableValueRange<float>(0.2f, 30f)));
-            MoonDiscBrightness = config.Bind("Cloud Lighting", "Moon Disc Brightness", 1f,
+            MoonDiscBrightness = config.Bind("Cloud Lighting", "Moon Disc Brightness", 3f,
                 Adv("Brightness of the mod's moon disc.", new AcceptableValueRange<float>(0f, 10f)));
             MoonDiscGlow = config.Bind("Cloud Lighting", "Moon Disc Glow", 0.02f,
                 Adv("Soft halo strength around the mod's moon disc.", new AcceptableValueRange<float>(0f, 8f)));
@@ -560,10 +563,9 @@ namespace CloudSix.Source
                     "Scatter is on until the sunlit tops read WHITE (with Multi-Octave Albedo ~0.9 the fill " +
                     "builds properly, so you shouldn't need it extreme; the near-sun silver lining clipping to " +
                     "white is correct, not a bug).", new AcceptableValueRange<float>(0f, 40f)));
-            MoonIntensity = config.Bind("Cloud Lighting", "Moon Intensity", 1f,
-                Adv("The moon's brightness on the clouds at night (peak; it fades in as the sun drops). The real " +
-                    "moon is far dimmer than the sun, so this is lifted for visibility — set it by taste for how " +
-                    "bright moonlit nights read.", new AcceptableValueRange<float>(0f, 5f)));
+            MoonIntensity = config.Bind("Cloud Lighting", "Moon Intensity", 0.7f,
+                Adv("The moon's brightness on the clouds at night. 1 = clouds facing a bright moon are about as bright as " +
+                    "moonlit snow on the ground. Follows the moon's phase and height.", new AcceptableValueRange<float>(0f, 5f)));
             AtmHazeStrength = config.Bind("Cloud Horizon", "Haze Strength", 1f,
                 Adv("Haze color strength", new AcceptableValueRange<float>(0f, 1f)));
             EdgeSkyBlend = config.Bind("Cloud Horizon", "Edge Sky Blend", 1f,
@@ -578,22 +580,15 @@ namespace CloudSix.Source
                     new AcceptableValueRange<float>(0.05f, 1f)));
 
             // Godrays (advanced)
-            GodrayStrength = config.Bind("Cloud Godrays", "Strength", 0.5f,
-                Adv("Crepuscular light shafts below the clouds (0 = off). Now normalized — this scales " +
-                    "linearly and predictably (the old build blew out over ~0.01; a value near 1 is normal).",
+            GodrayStrength = config.Bind("Cloud Godrays", "Ray Strength", 1f,
+                Adv("How hazy the air under the clouds is, which is what makes sun rays visible (0 = off). 1 = an ordinary " +
+                    "fair day, 2 = a hazy one. The rays come from the clouds you see: they show under the gaps between big " +
+                    "clouds, and a clear or fully closed sky has none.",
                     new AcceptableValueRange<float>(0f, 4f)));
-            GodrayDensity = config.Bind("Cloud Godrays", "Air Density", 0.5f,
-                Adv("How thick the scattering air feels (linear multiplier on the shafts)", new AcceptableValueRange<float>(0f, 2f)));
-            GodrayGlowFloor = config.Bind("Cloud Godrays", "Glow Floor", 0.1f,
-                Adv("Optional always-on haze glow toward the sun, independent of clouds. 0 = pure shafts " +
-                    "(clear sky shows NO godray glow); raise for a soft sun aureole even with no clouds in " +
-                    "the way.", new AcceptableValueRange<float>(0f, 1f)));
-            GodrayFadeBottom = config.Bind("Cloud Godrays", "Fade Bottom (m)", 347f,
-                Adv("Altitude where shafts fade out toward the ground", new AcceptableValueRange<float>(0f, 1000f)));
-            GodrayMaxDist = config.Bind("Cloud Godrays", "Max Distance (m)", 2200f,
-                Adv("How far the shafts march (keep <= 2500)", new AcceptableValueRange<float>(500f, 3000f)));
+            GodrayMaxDist = config.Bind("Cloud Godrays", "Ray Distance (m)", 12000f,
+                Adv("How far away rays can be seen. Lower only shows the ones close to you.", new AcceptableValueRange<float>(2000f, 16000f)));
             GodraySteps = config.Bind("Cloud Godrays", "Steps", 32,
-                Adv("Quality vs cost", new AcceptableValueRange<int>(4, 32)));           
+                Adv("Quality vs cost", new AcceptableValueRange<int>(4, 32)));
 
             // Horizon (advanced)
             HorizonFade = config.Bind("Cloud Horizon", "Horizon Color Fade", 0.2f,
@@ -604,16 +599,29 @@ namespace CloudSix.Source
             // High Clouds (advanced)
             HighCloudHeight = config.Bind("High Clouds", "Height", 10000f,
                 Adv("Altitude of high cloud layer (real cirrus sit ~8000 m; higher = lit longer after sunset)", new AcceptableValueRange<float>(0.5f, 12000f)));
-            //HighCloudCoverage = config.Bind("High Clouds", "Coverage", 0.8f,
-            //    Adv("High cloud coverage amount", new AcceptableValueRange<float>(0f, 1f)));
-            HighCloudOpacity = config.Bind("High Clouds", "Opacity", 0.95f,
-                Adv("High cloud opacity looking straight up (thicker toward the horizon, like real cirrus). Clearly visible cirrus are ~0.3-0.5; below ~0.1 they're sub-visible except near the sun.", new AcceptableValueRange<float>(0f, 0.95f)));
+            HighCloudAmount = config.Bind("High Clouds", "Amount", 0.35f,
+                Adv("How much high cloud there is. Every raid rolls its own, as often as in reality (a bit under half of the raids start with some), from a few wisps to a sky full, and they slowly come and go while you play, in changing kinds (hooked streaks, long bands, ripples, thin veil); this scales it. 0 = none.", new AcceptableValueRange<float>(0f, 2f)));
+            HighCloudOpacity = config.Bind("High Clouds", "Opacity", 0.8f,
+                Adv("How thick the high clouds are. 0.95 = like the real clouds they are shaped from; lower = thinner and fainter.", new AcceptableValueRange<float>(0f, 0.95f)));
             HighCloudTiling = config.Bind("High Clouds", "Tiling", 0.4f,
-                Adv("High cloud noise scale", new AcceptableValueRange<float>(0.1f, 5f)));
+                Adv("Size of the high clouds: 0.4 = life size, higher = smaller and more of them", new AcceptableValueRange<float>(0.1f, 5f)));
             HighCloudStretch = config.Bind("High Clouds", "Stretch", 1f,
-                Adv("Wispy streak stretch amount (lower = more streaky)", new AcceptableValueRange<float>(0.05f, 1f)));
+                Adv("1 = the streaks as they really are, lower = pulled out longer", new AcceptableValueRange<float>(0.05f, 1f)));
             HighCloudHalo = config.Bind("High Clouds", "Ice Halo", 0.5f,
                 Adv("22-degree halo around the sun and moon in patches of the high cloud veil (ice crystals can't bend light less than ~22 deg, so it piles up in a ring). 0 = off.", new AcceptableValueRange<float>(0f, 1f)));
+
+            HighCloudMoonlight = config.Bind("High Clouds", "Moonlight", 0.075f,
+                Adv("How bright the moon makes the high clouds, most of all close to it. 1 = as strong as in reality, which washes them out white against Tarkov's dark night sky.", new AcceptableValueRange<float>(0f, 1f)));
+
+            // Altocumulus (advanced)
+            AltocumulusAmount = config.Bind("Altocumulus", "Amount", 1f,
+                Adv("How much altocumulus there is: the fields of small puffs below the high clouds. Every raid rolls its own (about 4 in 10 start with some), from loose patches to a sky full, and they slowly come and go while you play; this scales it. 0 = none.", new AcceptableValueRange<float>(0f, 2f)));
+            AltocumulusHeight = config.Bind("Altocumulus", "Height", 5000f,
+                Adv("Altitude of the altocumulus in metres (above the main clouds, below the high clouds)", new AcceptableValueRange<float>(4500f, 7500f)));
+            AltocumulusSize = config.Bind("Altocumulus", "Puff Spacing", 540f,
+                Adv("Distance from one puff to the next in metres: higher = bigger puffs and fewer of them", new AcceptableValueRange<float>(200f, 800f)));
+            AltocumulusDensity = config.Bind("Altocumulus", "Density", 0.3f,
+                Adv("How solid the puffs are. Lower = thinner, with more sky showing through.", new AcceptableValueRange<float>(0.05f, 1f)));
 
             // Sky / Atmosphere
             CustomSky = config.Bind("Sky", "Custom Sky", true,
@@ -634,14 +642,18 @@ namespace CloudSix.Source
             GroundLightingStrength = config.Bind("Sky", "Ground Lighting Strength", 1f,
                 Adv("How far to push the scene lighting toward our atmosphere colour. 0 = vanilla, 1 = full. " +
                     "Only when 'Ground Lighting From Sky' is on.", new AcceptableValueRange<float>(0f, 1f)));
-            AtmExposure = config.Bind("Sky", "Sky Brightness", 8f,
+            AtmExposure = config.Bind("Sky", "Sky Brightness", 13f,
                 new ConfigDescription("Overall brightness of the sky into the game's tonemapper. This is a " +
                     "CALIBRATION knob — the sky is computed in physical-ish units and scaled by this to sit " +
                     "right in the exposed image. Raise if the sky is too dark, lower if it blows out.",
                     new AcceptableValueRange<float>(0f, 200f)));
-            AtmRayleigh = config.Bind("Sky", "Rayleigh (Blue) Strength", 3f,
-                Adv("Air-molecule scattering — the daytime blue and the red sunset. Higher = deeper blue / " +
-                    "more vivid sunsets.", new AcceptableValueRange<float>(0f, 4f)));
+            AtmScreenConversion = config.Bind("Sky", "Sky Screen Conversion", 0.5f,
+                new ConfigDescription("How far the sky's light is converted for the screen (the clouds' follows by half). Higher = softer colours and a " +
+                    "brighter sky around sunset, lower = stronger colours and a darker one. Night is not affected.",
+                    new AcceptableValueRange<float>(0f, 1f)));
+            AtmRayleigh = config.Bind("Sky", "Rayleigh (Blue) Strength", 1f,
+                Adv("Air-molecule scattering — the daytime blue and the red sunset. 1 = Earth. Higher = a paler, " +
+                    "yellower horizon and sunsets that turn red earlier.", new AcceptableValueRange<float>(0f, 4f)));
             AtmMie = config.Bind("Sky", "Mie (Haze) Strength", 1f,
                 Adv("Aerosol scattering — the white haze near the horizon and the glow around the sun. Higher " +
                     "= hazier/milkier sky.", new AcceptableValueRange<float>(0f, 5f)));
@@ -651,8 +663,15 @@ namespace CloudSix.Source
             AtmMieG = config.Bind("Sky", "Sun Glow Tightness", 0.8f,
                 Adv("Mie phase anisotropy: how tightly the haze glow hugs the sun. Higher = a smaller, " +
                     "brighter aureole.", new AcceptableValueRange<float>(0f, 0.95f)));
-            AtmGroundAlbedo = config.Bind("Sky", "Ground Albedo", 0.1f,
-                Adv("How much light the virtual ground bounces back into the sky.", new AcceptableValueRange<float>(0f, 1f)));
+            AtmGroundAlbedo = config.Bind("Sky", "Ground Albedo", 0.5f,
+                Adv("How much of the light reaching the ground it sends back up, into the sky and onto the undersides of the clouds. " +
+                    "With Ground Albedo From Season on, this is the most it can be: what a snowy raid gets.", new AcceptableValueRange<float>(0f, 1f)));
+            GroundFromSeason = config.Bind("Sky", "Ground Albedo From Season", true,
+                "Read how bright the ground is from the raid's own ground textures, which change with the season, and its snow. " +
+                "Snowy raids reach Ground Albedo, the other seasons stay below it. Off = always Ground Albedo.");
+            GroundBrightness = config.Bind("Sky", "Season Ground Brightness", 1f,
+                Adv("Multiplies what Ground Albedo From Season reads. 1 = the ground textures' own brightness. Higher = brighter cloud undersides " +
+                    "outside winter, up to Ground Albedo.", new AcceptableValueRange<float>(0f, 5f)));
             AtmWeatherHaze = config.Bind("Sky", "Weather Haze Coupling", 1f,
                 Adv("How much cloud coverage thickens the sky's haze (adds Mie): overcast reads greyer, clear " +
                     "reads deep blue. 0 = sky ignores the weather.", new AcceptableValueRange<float>(0f, 4f)));
@@ -665,20 +684,15 @@ namespace CloudSix.Source
                     "buffer precision."));
 
             Stars = config.Bind("Sky", "Stars", true,
-                "Draw procedural stars (replacing Tarkov's PNG star dome): sharp points with realistic " +
-                "brightness spread, star colors, twinkle, and a faint Milky Way, wheeling with the night.");
-            StarBrightness = config.Bind("Sky", "Star Brightness", 0.5f,
-                new ConfigDescription("Overall star brightness.", new AcceptableValueRange<float>(0f, 5f)));
-            StarDensity = config.Bind("Sky", "Star Density", 200f,
-                Adv("How many stars (grid cells per cube face). Higher = more, smaller stars.",
-                    new AcceptableValueRange<float>(20f, 800f)));
-            StarProbability = config.Bind("Sky", "Star Fill", 0.02f,
-                Adv("Fraction of grid cells that contain a star. Higher = a busier sky.",
-                    new AcceptableValueRange<float>(0.02f, 1f)));
-            StarTwinkle = config.Bind("Sky", "Star Twinkle", 0f,
-                Adv("Atmospheric scintillation strength (0 = steady stars).", new AcceptableValueRange<float>(0f, 1f)));
-            MilkyWay = config.Bind("Sky", "Milky Way", 0.15f,
-                Adv("Brightness of the faint procedural Milky Way band. 0 = off.", new AcceptableValueRange<float>(0f, 1f)));
+                "The real night sky, for the raid's date, time and place: 9,096 catalogued stars in their real " +
+                "places, brightness and colors, the Milky Way, and Mercury, Venus, Mars, Jupiter and Saturn. The " +
+                "North Star stands over the compass's north.");
+            StarBrightness = config.Bind("Sky", "Star Brightness", 1f,
+                new ConfigDescription("Brightness of the stars and planets.", new AcceptableValueRange<float>(0f, 5f)));
+            StarTwinkle = config.Bind("Sky", "Star Twinkle", 0.4f,
+                Adv("How much the air makes stars flicker, low ones most (0 = steady stars). Planets stay steady.", new AcceptableValueRange<float>(0f, 1f)));
+            MilkyWay = config.Bind("Sky", "Milky Way", 0.1f,
+                Adv("Brightness of the Milky Way (NASA's map of it). 0 = off.", new AcceptableValueRange<float>(0f, 1f)));
             AtmDebug = config.Bind("Sky", "Debug View", EAtmDebug.Off,
                 Adv("Diagnostic. SkyViewRaw = show the baked sky brightness amplified (a BLACK region here " +
                     "means the atmosphere produced zero light for that direction). Coords = paint the sky's " +
@@ -731,7 +745,7 @@ namespace CloudSix.Source
             // the physically-correct fraction.
             mat.SetFloat("_AmbientSunScale", SunIntensity.Value * Mathf.PI);
             mat.SetFloat("_SkyAmbientHeightPow", AtmAmbientHeightPow.Value);
-            mat.SetFloat("_SkyGroundAlbedo", AtmGroundAlbedo.Value);   // reuse the atmosphere's ground albedo
+            mat.SetFloat("_SkyGroundAlbedo", GroundAlbedo.Value);   // the same ground as the atmosphere's
             mat.SetFloat("_BaseSkyVeil", BaseSkyVeil.Value);
             mat.SetFloat("_MultiScatter", MultiScatter.Value);
             mat.SetFloat("_MultiOctave", MultiOctaveScatter.Value ? 1f : 0f);
@@ -766,10 +780,7 @@ namespace CloudSix.Source
             mat.SetFloat("_EdgeThinExtent", EdgeThinExtent.Value);
 
             mat.SetFloat("_GodrayStrength", GodrayStrength.Value);
-            mat.SetFloat("_GodrayDensity", GodrayDensity.Value);
-            mat.SetFloat("_GodrayBottomHeight", GodrayFadeBottom.Value);
             mat.SetFloat("_GodrayMaxDist", GodrayMaxDist.Value);
-            mat.SetFloat("_GodrayGlowFloor", GodrayGlowFloor.Value);
             mat.SetFloat("_GodraySteps", GodraySteps.Value);
             mat.SetFloat("_HorizonFade", HorizonFade.Value);
             mat.SetFloat("_HorizonVanish", HorizonVanish.Value);
@@ -779,6 +790,11 @@ namespace CloudSix.Source
             mat.SetFloat("_HighCloudTiling", HighCloudTiling.Value);
             mat.SetFloat("_HighCloudStretch", HighCloudStretch.Value);
             mat.SetFloat("_HighCloudHalo", HighCloudHalo.Value);
+            mat.SetFloat("_HighCloudMoonlight", HighCloudMoonlight.Value);
+
+            mat.SetFloat("_MidCloudHeight", AltocumulusHeight.Value);
+            mat.SetFloat("_MidCloudSize", AltocumulusSize.Value);
+            mat.SetFloat("_MidCloudDensity", AltocumulusDensity.Value);
         }
     }
 }

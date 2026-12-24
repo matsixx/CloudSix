@@ -13,7 +13,7 @@ using CloudSix.Source;
 
 namespace CloudSix
 {
-    [BepInPlugin("com.matsix.cloudsix", "CloudSix", "4.0.5")]
+    [BepInPlugin("com.matsix.cloudsix", "CloudSix", "4.0.6")]
     public class Plugin : BaseUnityPlugin
     {
         public static ManualLogSource MyLog;
@@ -37,6 +37,12 @@ namespace CloudSix
             new SpawnClouds().Enable();
             new DisableEyeAdaptation().Enable();
             new EyeAdaptationMeter().Enable();
+            new NightLightSky().Enable();
+            new NightLightAmbientSource().Enable();
+            new NightLightSkyShaders().Enable();
+            new NightLightAmbient().Enable();
+            new NightLightAmbientHighlight().Enable();
+            new NightLightFogDither().Enable();
             new CloudShadowsDisable().Enable();
             new CloudShadowsAllocate().Enable();
             new CloudShadowsCookieSize().Enable();

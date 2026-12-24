@@ -6,6 +6,7 @@
 // but WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
 // See LICENSE.txt for the full license, or <https://www.gnu.org/licenses/>.
 
+using Comfort.Common;
 using UnityEngine;
 using UnityEngine.Rendering;
 
@@ -112,11 +113,7 @@ namespace CloudSix.Source
                 material.SetVector("_DomePosition", VolCloudRenderer.lowMaterial.GetVector("_DomePosition"));
             }
 
-            // Stars ride TOD's sidereal star rotation so they wheel with the night.
-            Matrix4x4 starRot = Matrix4x4.identity;
-            if (todSky.Components != null && todSky.Components.SpaceTransform != null)
-                starRot = todSky.Components.SpaceTransform.worldToLocalMatrix;
-            material.SetMatrix("_StarRotation", starRot);
+            ApplyStars(todSky, sunDir.y);
 
             material.SetFloat("_AtmOn", 1f);
 
@@ -156,7 +153,33 @@ namespace CloudSix.Source
                 _bakedLut = skyViewLut; _bakedSig = sig; _bakedMieG = mieG; _bakedSun = sunDir; _bakedMoon = moonDir;
                 _bakedMoonIll = moonIll; _bakedAltKm = camAltKm; _bakedFrame = Time.frameCount;
             }
+            float screenGamma = ScreenGamma(sunDir.y);
+            material.SetFloat("_AtmScreenGamma", screenGamma);
             material.SetTexture("_AtmSkyView", skyViewLut);
+            Publish(screenGamma);
+        }
+
+        // Exponent the shaders raise the exposed sky to: 1 = raw radiance, 1/2.2 = fully converted for a gamma
+        // screen. Fades back to 1 between 6 and 12 degrees below the horizon, so moonlit nights keep their level.
+        public static float ScreenGamma(float sunElevSin)
+        {
+            float twilight = Mathf.InverseLerp(-0.208f, -0.105f, sunElevSin);
+            return Mathf.Lerp(1f, 1f / 2.2f, Cfg(CloudConfig.AtmScreenConversion, 0.5f) * twilight);
+        }
+
+        // The sky for other mods (FogSix). Params: x = Sky Brightness (with NightLight's dimming), y = screen exponent, z = frame number (a
+        // reader treats an old one as "no sky"). Air: x = Rayleigh, y = Mie incl. weather, z = ozone, w = Mie g.
+        // FogSix (FogRenderer.BakeSkyDisc + its SKY_DISC pass) relies on these names, their meaning and the sky
+        // map's skyUvFromDir mapping: change them only together with it.
+        private static void Publish(float screenGamma)
+        {
+            Shader.SetGlobalTexture("_CloudSixSkyView", skyViewLut);
+            Shader.SetGlobalTexture("_CloudSixTransLut", transLut);
+            // They show pow(sky x X, y), so the dimming goes into x as pow(factor, 1/y).
+            float skyBrightness = material.GetFloat("_AtmExposure") * Mathf.Pow(NightLight.Factor, 1f / screenGamma);
+            Shader.SetGlobalVector("_CloudSixSkyParams", new Vector4(skyBrightness, screenGamma, Time.frameCount, 0f));
+            Shader.SetGlobalVector("_CloudSixSkyAir", new Vector4(material.GetFloat("_AtmRayleigh"), material.GetFloat("_AtmMie"),
+                material.GetFloat("_AtmOzone"), material.GetFloat("_AtmMieG")));
         }
 
         // Sky-view rebake gate (0 deg = rebake every frame, the old way).
@@ -186,17 +209,57 @@ namespace CloudSix.Source
             material.SetFloat("_AtmMie", Cfg(CloudConfig.AtmMie, 1f) * haze);
             material.SetFloat("_AtmOzone", Cfg(CloudConfig.AtmOzone, 1f));
             material.SetFloat("_AtmMieG", Cfg(CloudConfig.AtmMieG, 0.8f));
-            material.SetFloat("_GroundAlbedo", Cfg(CloudConfig.AtmGroundAlbedo, 0.3f));
+            material.SetFloat("_GroundAlbedo", GroundAlbedo.Value);
             material.SetFloat("_AtmExposure", Cfg(CloudConfig.AtmExposure, 40f));
             material.SetFloat("_AtmDither", (CloudConfig.AtmDither == null || CloudConfig.AtmDither.Value) ? 1f : 0f);
 
-            material.SetFloat("_StarsOn", (CloudConfig.Stars == null || CloudConfig.Stars.Value) ? 1f : 0f);
             material.SetFloat("_StarBrightness", Cfg(CloudConfig.StarBrightness, 1f));
-            material.SetFloat("_StarDensity", Cfg(CloudConfig.StarDensity, 200f));
-            material.SetFloat("_StarProb", Cfg(CloudConfig.StarProbability, 0.35f));
             material.SetFloat("_StarTwinkle", Cfg(CloudConfig.StarTwinkle, 0.5f));
             material.SetFloat("_MilkyWay", Cfg(CloudConfig.MilkyWay, 0.15f));
             material.SetFloat("_AtmDebug", CloudConfig.AtmDebug != null ? (float)(int)CloudConfig.AtmDebug.Value : 0f);
+        }
+
+        // The real sky for the raid's date, time and place. Placed again once the sky has turned about a tenth of a pixel.
+        private static void ApplyStars(TOD_Sky todSky, float sunHeight)
+        {
+            bool shown = (CloudConfig.Stars == null || CloudConfig.Stars.Value) && sunHeight < 0.02f && LoadStars();
+            material.SetFloat("_StarsOn", shown ? 1f : 0f);
+            if (!shown) return;
+
+            TOD_CycleParameters cycle = todSky.Cycle;
+            double hourUt = cycle.Hour - todSky.World.UTC;
+            double day = StarSky.DayNumber(cycle.Year, cycle.Month, cycle.Day) + hourUt / 24.0;
+            float north = Singleton<LevelSettings>.Instantiated ? Singleton<LevelSettings>.Instance.NorthDirection : 180f;
+            if (material == _starsPlacedOn && north == _starsNorth && System.Math.Abs(day - _starsDay) < StarStepDays) return;
+            _starsPlacedOn = material;
+            _starsNorth = north;
+            _starsDay = day;
+            StarSky.Apply(material, day, hourUt, todSky.World.Latitude, todSky.World.Longitude, north);
+        }
+
+        private const double StarStepDays = 0.005 / 360.0;
+        private static Material _starsPlacedOn;
+        private static float _starsNorth;
+        private static double _starsDay;
+        private static bool _starsFailed;
+
+        private static bool LoadStars()
+        {
+            if (StarSky.Ready) return true;
+            if (_starsFailed) return false;
+            try
+            {
+                using System.IO.Stream stars = typeof(SkyAtmosphere).Assembly.GetManifestResourceStream("CloudSix.Data.stars.bin");
+                if (stars == null) throw new System.IO.FileNotFoundException("the star table is missing from the DLL");
+                StarSky.Load(stars);
+                return true;
+            }
+            catch (System.Exception e)
+            {
+                _starsFailed = true;
+                Plugin.MyLog.LogError($"The stars could not be loaded, the night sky stays without them: {e.Message}");
+                return false;
+            }
         }
 
         private static float Cfg(BepInEx.Configuration.ConfigEntry<float> e, float fallback)
@@ -214,7 +277,7 @@ namespace CloudSix.Source
             s += Mathf.Round(Cfg(CloudConfig.AtmRayleigh, 1f) * 100f);
             s += Mathf.Round(Cfg(CloudConfig.AtmMie, 1f) * haze * 100f) * 7f;
             s += Mathf.Round(Cfg(CloudConfig.AtmOzone, 1f) * 100f) * 31f;
-            s += Mathf.Round(Cfg(CloudConfig.AtmGroundAlbedo, 0.3f) * 100f) * 131f;
+            s += Mathf.Round(GroundAlbedo.Value * 100f) * 131f;
             return s;
         }
 

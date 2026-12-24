@@ -37,6 +37,8 @@ namespace CloudSix.Patches
             if (player == null || player is HideoutPlayer)
                 return;
 
+            NightLight.Reset();   // indoor maps too: nothing updates it there
+
             string currentMap = player.Location;
             if (_indoorScenes.Any(s => currentMap.Contains(s, StringComparison.OrdinalIgnoreCase)))
                 return;
