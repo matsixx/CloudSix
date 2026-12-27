@@ -25,20 +25,23 @@ namespace StandIns
         private static readonly List<string> Problems = new List<string>();
         private static float _startedAt = float.PositiveInfinity, _jump;
         private static float[] _before;
-        private static int _asked;
+        private static int _asked, _unknown;
+        // Has CloudSix and its add-on; the others in a group may not
+        public static bool Synced;
 
         public static void SetUp(string role, int number, Action<byte[], bool, int> send)
         {
             Dice = new System.Random(number * 77);
             Send = (data, reliable, to) =>
             {
-                if (role == "client") _asked++;
+                if (!FikaBackendUtils.IsServer) _asked++;
                 send(data, reliable, to);
             };
-            FikaBackendUtils.IsServer = role != "client";
+            Synced = !role.EndsWith("without CloudSix");
+            FikaBackendUtils.IsServer = !role.StartsWith("client");
             FikaBackendUtils.IsHeadless = role == "headless";
             CloudSixFikaSync.CloudFikaSyncPlugin.Log = new Log(Problems);
-            CloudSixFikaSync.CloudFikaSync.Init();
+            if (Synced) CloudSixFikaSync.CloudFikaSync.Init();
         }
 
         public static void Connect()
@@ -87,7 +90,7 @@ namespace StandIns
         {
             Time.time = time;
             Time.deltaTime = step;
-            CloudSixFikaSync.CloudFikaSync.Tick();
+            if (Synced) CloudSixFikaSync.CloudFikaSync.Tick();
             if (VolCloudRenderer.lowRenderer != null && !FikaBackendUtils.IsHeadless) MoveClouds(step);
             float[] now = Clouds();
             if (time > _startedAt + 1f && _before != null) _jump = Math.Max(_jump, now.Zip(_before, (one, other) => Math.Abs(one - other)).Max());
@@ -102,13 +105,11 @@ namespace StandIns
                 AbstractGame game = Singleton<AbstractGame>.Instance;
                 CloudFrame.Started = game == null || game.Status >= GameStatus.Started;
                 GameSky.ReadWeather();
-#if !HEIGHTS_STAY
                 if (CloudFrame.WeatherOfHeights != GameSky.Weather)
                 {
                     CloudFrame.WeatherOfHeights = GameSky.Weather;
-                    CustomCloudController.RandomizeHeights(Between);
+                    if (CustomCloudController.heightsFollowStartWeather) CustomCloudController.RandomizeHeights(Between);
                 }
-#endif
             }
             const float speed = 6f;
             Vector2 direction = CustomCloudController.lastWindDirection;
@@ -117,8 +118,19 @@ namespace StandIns
             CustomCloudController.macroEvolution += CustomCloudController.macroEvolveRate * step;
         }
 
-        public static void Receive(byte[] data, int from) =>
-            (FikaBackendUtils.IsServer ? (FikaNetworkManager)Singleton<FikaServer>.Instance : Singleton<FikaClient>.Instance)?.Read(data, new NetPeer { Id = from });
+        // An error in here ends FIKA's round: what arrived after it in the same frame is lost
+        public static void Receive(byte[] data, int from)
+        {
+            try { (FikaBackendUtils.IsServer ? (FikaNetworkManager)Singleton<FikaServer>.Instance : Singleton<FikaClient>.Instance)?.Read(data, new NetPeer { Id = from }); }
+            catch (KeyNotFoundException) { _unknown++; }
+        }
+
+        // The question of CloudSix up to 4.0.6: a packet, passed on to everyone
+        public static void AskLikeBefore()
+        {
+            CloudSixFikaSync.CloudStateRequestPacket question = default;
+            Singleton<FikaClient>.Instance.SendData(ref question, DeliveryMethod.ReliableOrdered, true);
+        }
 
         public static float[] Clouds()
         {
@@ -130,6 +142,7 @@ namespace StandIns
 
         public static float JumpAfterStart() => _jump;
         public static int Asked() => _asked;
+        public static int Unknown() => _unknown;
         public static string[] Errors() => Problems.ToArray();
         public static bool HeightsFit(float cloudiness) => CustomCloudController.Fits(cloudiness);
 
@@ -161,6 +174,7 @@ namespace CloudSix.Source
         public static Vector3 windOffset, macroOffset;
         public static Vector2 lastWindDirection;
         public static float cloudBottomHeight = 1000f, cloudTopHeight = 3000f, macroEvolution, macroEvolveRate = 0.0003f;
+        public static bool heightsFollowStartWeather = true;   // 4.1's
 
         // Low and thin under a closed sky, high in fair weather (the real one weighs three kinds)
         public static void RandomizeHeights(Func<float, float, float> dice)
@@ -268,7 +282,7 @@ namespace Fika.Core.Modding
     {
         private static Action<FikaNetworkManagerCreatedEvent> _created;
         public static void SubscribeEvent<T>(Action<T> callback) => _created += created => callback((T)(object)created);
-        public static void Dispatch(FikaNetworkManagerCreatedEvent created) => _created(created);
+        public static void Dispatch(FikaNetworkManagerCreatedEvent created) => _created?.Invoke(created);
     }
 }
 
@@ -284,7 +298,12 @@ namespace Fika.Core.Modding.Events
 namespace Fika.Core.Networking.LiteNetLib
 {
     public enum DeliveryMethod { Unreliable, ReliableOrdered }
-    public sealed class NetPeer { public int Id; }
+    public sealed class NetPeer
+    {
+        public int Id;
+        public void Send(byte[] data, DeliveryMethod method) => StandIns.Stage.Send(data, method == DeliveryMethod.ReliableOrdered, 0);
+    }
+    public sealed class NetManager { public readonly NetPeer FirstPeer = new NetPeer(); }
 }
 
 namespace Fika.Core.Networking.LiteNetLib.Utils
@@ -300,12 +319,13 @@ namespace Fika.Core.Networking.LiteNetLib.Utils
 
     public sealed class NetDataReader
     {
-        public byte[] Bytes;
-        public int At;
+        public byte[] RawData;
+        public int Position;
+        public int AvailableBytes => RawData.Length - Position;
         public T GetUnmanaged<T>() where T : unmanaged
         {
-            T value = System.Runtime.InteropServices.MemoryMarshal.Read<T>(Bytes.AsSpan(At));
-            At += System.Runtime.CompilerServices.Unsafe.SizeOf<T>();
+            T value = System.Runtime.InteropServices.MemoryMarshal.Read<T>(RawData.AsSpan(Position));
+            Position += System.Runtime.CompilerServices.Unsafe.SizeOf<T>();
             return value;
         }
     }
@@ -325,31 +345,51 @@ namespace Fika.Core.Networking
             handle(packet, peer);
         };
 
-        protected static void Send<T>(ref T packet, DeliveryMethod method, int to) where T : INetSerializable
+        // start: a client's message begins with "pass this on to the others", then comes the kind
+        protected static void Send<T>(ref T packet, DeliveryMethod method, int to, params byte[] start) where T : INetSerializable
         {
             var writer = new NetDataWriter();
             packet.Serialize(writer);
             byte[] name = System.Text.Encoding.ASCII.GetBytes(typeof(T).Name);
-            StandIns.Stage.Send(new[] { (byte)name.Length }.Concat(name).Concat(writer.Bytes).ToArray(), method == DeliveryMethod.ReliableOrdered, to);
+            StandIns.Stage.Send(start.Append((byte)name.Length).Concat(name).Concat(writer.Bytes).ToArray(), method == DeliveryMethod.ReliableOrdered, to);
         }
 
-        public void Read(byte[] data, NetPeer from)
+        public virtual void Read(byte[] data, NetPeer from) => ReadKind(new NetDataReader { RawData = data }, from);
+
+        // FIKA's switch over the kinds: one it doesn't have is passed over
+        protected void ReadKind(NetDataReader reader, NetPeer from)
         {
-            var reader = new NetDataReader { Bytes = data, At = 1 + data[0] };
-            _known[System.Text.Encoding.ASCII.GetString(data, 1, data[0])](reader, from);   // unknown: an exception, as in FIKA
+            if (reader.GetUnmanaged<byte>() != 0) return;
+            int length = reader.GetUnmanaged<byte>();
+            string name = System.Text.Encoding.ASCII.GetString(reader.RawData, reader.Position, length);
+            reader.Position += length;
+            _known[name](reader, from);   // unknown: an exception, as in FIKA
         }
     }
 
     public sealed class FikaServer : FikaNetworkManager
     {
         public void RegisterPacket<T, TPeer>(Action<T, NetPeer> handle) where T : INetSerializable, new() => Register(handle);
-        public void SendData<T>(ref T packet, DeliveryMethod method, bool broadcast) where T : INetSerializable => Send(ref packet, method, 0);
-        public void SendDataToPeer<T>(ref T packet, DeliveryMethod method, NetPeer peer) where T : INetSerializable => Send(ref packet, method, peer.Id);
+        public void SendData<T>(ref T packet, DeliveryMethod method, bool broadcast) where T : INetSerializable => Send(ref packet, method, 0, 0);
+        public void SendDataToPeer<T>(ref T packet, DeliveryMethod method, NetPeer peer) where T : INetSerializable => Send(ref packet, method, peer.Id, 0);
+
+        public override void Read(byte[] data, NetPeer from)
+        {
+            var reader = new NetDataReader { RawData = data };
+            if (StandIns.Stage.Synced && CloudSixFikaSync.CloudQuestion.IsNext(reader))   // Hooks/HostHearsQuestion.cs
+            {
+                CloudSixFikaSync.CloudFikaSync.Answer(from);
+                return;
+            }
+            if (reader.GetUnmanaged<byte>() == 1) StandIns.Stage.Send(data.Skip(1).ToArray(), true, -from.Id);
+            ReadKind(reader, from);
+        }
     }
 
     public sealed class FikaClient : FikaNetworkManager
     {
+        public readonly NetManager NetClient = new NetManager();
         public void RegisterPacket<T>(Action<T> handle) where T : INetSerializable, new() => Register<T>((packet, _) => handle(packet));
-        public void SendData<T>(ref T packet, DeliveryMethod method, bool broadcast) where T : INetSerializable => Send(ref packet, method, 0);
+        public void SendData<T>(ref T packet, DeliveryMethod method, bool broadcast) where T : INetSerializable => Send(ref packet, method, 0, (byte)(broadcast ? 1 : 0), 0);
     }
 }

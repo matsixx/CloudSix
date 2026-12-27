@@ -14,6 +14,7 @@
 
   <!-- From libs/ (Fika.Core there is the publicized one). -->
   <ItemGroup>
+    <Reference Include="..\..\libs\0Harmony.dll" Private="false" />
     <Reference Include="..\..\libs\BepInEx.dll" Private="false" />
     <Reference Include="..\..\libs\Assembly-CSharp.dll" Private="false" />
     <Reference Include="..\..\libs\Assembly-CSharp-firstpass.dll" Private="false" />

@@ -4,8 +4,8 @@
        so everyone sees the same sky. A DLL of its own, for both projects here (SPT41 and SPT50): this file stands in for the
        props file above. The version numbers stand only here: SPT 5.0 has its own major version.
 
-       It needs CloudSix (reads and writes its cloud state, see AssemblyInfo.cs there) and FIKA, and only loads with both.
-       CloudSix itself references nothing here, so solo players are unaffected. -->
+       It needs CloudSix (reads and writes its cloud state, see AssemblyInfo.cs there) and comes in its zip. Without FIKA it does
+       nothing. CloudSix itself references nothing here. -->
   <PropertyGroup>
     <ModVersion>2.0.0</ModVersion>
     <ModVersion Condition="$(MSBuildProjectDirectory.EndsWith('SPT41'))">1.0.1</ModVersion>

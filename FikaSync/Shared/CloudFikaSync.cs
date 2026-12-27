@@ -7,6 +7,7 @@
 // See LICENSE.txt for the full license, or <https://www.gnu.org/licenses/>.
 
 using System;
+using System.Collections.Generic;
 using CloudSix.Source;
 using Comfort.Common;
 using EFT.Weather;
@@ -20,15 +21,15 @@ using UnityEngine;
 namespace CloudSixFikaSync
 {
     // The host's clouds for everyone: the host sends its cloud state, a client takes it once and lets it run on. Both SPT
-    // versions; what each does besides is in its own folder (the partial methods without a body are SPT 5.0's).
+    // versions; what each does besides is in its own folder (partial methods have a body where a version needs them).
     public static partial class CloudFikaSync
     {
         public static bool enableCloudSync = true;
 
         public static bool verboseLogging = false;
-        // How often the authority re-broadcasts its state (seconds). This is NOT drift correction (clients
-        // ignore it once locked) — it's just a beacon so a late joiner or a client whose request reply was
-        // lost still gets a state to snap to. Low rate, ~32-byte payload.
+        // How often the authority sends its state again (seconds). This is NOT drift correction (clients
+        // ignore it once locked) — it's just a beacon so a client that asked before the host had clouds
+        // still gets a state to snap to. Low rate, ~32-byte payload.
         public static float broadcastInterval = 5f;
 
         private static float _lastBroadcast;
@@ -38,6 +39,9 @@ namespace CloudSixFikaSync
         private static float _headlessWindSpeed;   // headless copy of CustomCloudController.smoothedWindSpeed
         private static bool _firstBroadcastLogged;  // authority: logged the first broadcast this raid?
         private static IFikaNetworkManager _manager;
+        // Host: the players who asked for its clouds, by connection number. Only they get them: not everyone in the
+        // group has CloudSix, and a packet a PC doesn't know makes FIKA there drop all that arrived with it.
+        private static readonly Dictionary<int, NetPeer> _askers = new Dictionary<int, NetPeer>();
         // UnityEngine.Random is deterministic on a headless instance (identical sequence -> identical clouds
         // every raid), so seed the cloud field from an independent clock-seeded RNG that advances across
         // raids. The headless owns the seed and broadcasts it, so it only needs to VARY, not match anything.
@@ -60,6 +64,8 @@ namespace CloudSixFikaSync
             _headlessSeeded = false;
             _headlessWindSpeed = 0f;
             _firstBroadcastLogged = false;
+            _askers.Clear();
+            CloudsAreShared(false);
             CloudFikaSyncPlugin.Log.LogInfo(
                 $"[CloudSix-FikaSync] raid net manager up — role: {(ev.Manager is FikaServer ? (FikaBackendUtils.IsHeadless ? "HEADLESS host (authority, weather-driven)" : "host (authority)") : "client")}");
 
@@ -95,14 +101,17 @@ namespace CloudSixFikaSync
                 SendChangesAtOnce();
                 if (Time.time - _lastBroadcast >= broadcastInterval)
                 {
+                    // A lost heartbeat doesn't matter, a lost answer or change would show until the next one
+                    DeliveryMethod method = float.IsNegativeInfinity(_lastBroadcast) ? DeliveryMethod.ReliableOrdered : DeliveryMethod.Unreliable;
                     _lastBroadcast = Time.time;
                     CloudStatePacket p = CurrentState();
-                    Singleton<FikaServer>.Instance?.SendData(ref p, DeliveryMethod.Unreliable, broadcast: true);
-                    if (!_firstBroadcastLogged || verboseLogging)
+                    foreach (NetPeer asker in _askers.Values)
+                        SendTo(asker, p, method);
+                    if (_askers.Count > 0 && (!_firstBroadcastLogged || verboseLogging))
                     {
                         _firstBroadcastLogged = true;
                         CloudFikaSyncPlugin.Log.LogInfo(
-                            $"[CloudSix-FikaSync] broadcasting cloud state to clients — windDir={p.WindDir} windOffset={p.WindOffset} macroOffset={p.MacroOffset} macroEvolution={p.MacroEvolution} height={p.BottomHeight}-{p.TopHeight}");
+                            $"[CloudSix-FikaSync] sending cloud state to {_askers.Count} player(s) — windDir={p.WindDir} windOffset={p.WindOffset} macroOffset={p.MacroOffset} macroEvolution={p.MacroEvolution} height={p.BottomHeight}-{p.TopHeight}");
                     }
                 }
             }
@@ -115,9 +124,8 @@ namespace CloudSixFikaSync
                 {
                     _requested = true;
                     _hasTarget = false;
-                    CloudStateRequestPacket req = default;
-                    Singleton<FikaClient>.Instance?.SendData(ref req, DeliveryMethod.ReliableOrdered, broadcast: true);
-                    CloudFikaSyncPlugin.Log.LogInfo("[CloudSix-FikaSync] clouds up — requested current state from host");
+                    CloudQuestion.Ask();
+                    CloudFikaSyncPlugin.Log.LogInfo("[CloudSix-FikaSync] clouds up — asked the host for its clouds (no answer: it runs without CloudSix)");
                 }
             }
         }
@@ -172,6 +180,8 @@ namespace CloudSixFikaSync
             return HostWithoutPicture ? _headlessSeeded : VolCloudRenderer.lowRenderer != null;
         }
 
+        // The clouds are the same for several players now, or not yet.
+        static partial void CloudsAreShared(bool shared);
         // Host: a change the clients should not wait for goes out now, not with the next heartbeat.
         static partial void SendChangesAtOnce();
         // Host without a picture: its cloud heights fit the raid's weather, which comes late.
@@ -194,17 +204,27 @@ namespace CloudSixFikaSync
         }
 
         // ---- host side ----
-        private static void OnRequestServer(CloudStateRequestPacket _, NetPeer peer)
+        private static void OnRequestServer(CloudStateRequestPacket _, NetPeer peer) => Answer(peer);
+
+        internal static void Answer(NetPeer peer)
         {
             try
             {
+                _askers[peer.Id] = peer;
                 if (!HasAuthoritativeState())
-                    return; // not ready yet; the heartbeat will catch this peer
-                CloudStatePacket p = CurrentState();
-                // Reply straight to the asker (server-only API) instead of broadcasting a reply to everyone.
-                Singleton<FikaServer>.Instance?.SendDataToPeer(ref p, DeliveryMethod.ReliableOrdered, peer);
+                {
+                    _lastBroadcast = float.NegativeInfinity;   // no clouds here yet: they go out as soon as there are some
+                    return;
+                }
+                SendTo(peer, CurrentState(), DeliveryMethod.ReliableOrdered);
             }
             catch (Exception e) { LogOnce(ref _err, "state request", e); }
+        }
+
+        private static void SendTo(NetPeer peer, CloudStatePacket p, DeliveryMethod method)
+        {
+            Singleton<FikaServer>.Instance?.SendDataToPeer(ref p, method, peer);
+            CloudsAreShared(true);
         }
 
         private static void OnStateServerIgnore(CloudStatePacket _, NetPeer __) { } // server is the authority; clients never send state
@@ -232,6 +252,7 @@ namespace CloudSixFikaSync
                 CustomCloudController.cloudBottomHeight = p.BottomHeight;
                 CustomCloudController.cloudTopHeight = p.TopHeight;
                 _hasTarget = true;
+                CloudsAreShared(true);
                 CloudFikaSyncPlugin.Log.LogInfo(
                     $"[CloudSix-FikaSync] locked to host cloud state — windDir={p.WindDir} windOffset={p.WindOffset}");
             }

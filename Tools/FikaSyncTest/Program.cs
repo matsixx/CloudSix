@@ -17,20 +17,23 @@ internal static class Program
     {
         if (arguments.Length == 2) return Packets.Check(arguments[0], arguments[1]);
         NormalRaid(0f);
-        NormalRaid(0.6f);
+        for (int luck = 1; luck <= 20; luck++) NormalRaid(0.6f, luck);
         Transfer();
         LateJoiner();
         Reconnect();
         Headless(false);
         Headless(true);
+        FriendWithout();
+        HostWithout();
+        OlderFriend();
         Console.WriteLine(_bad == 0 ? "all good" : _bad + " bad");
         return _bad;
     }
 
     // Host and two clients load at their own speed; the raid's weather arrives at different times for each
-    private static void NormalRaid(float lost)
+    private static void NormalRaid(float lost, int luck = 1)
     {
-        var raid = new Raid($"normal raid, {lost:P0} of the unreliable packets lost", lost);
+        var raid = new Raid($"normal raid, {lost:P0} of the unreliable packets lost, try {luck}", lost, luck);
         Player host = raid.Add("host"), first = raid.Add("client"), second = raid.Add("client");
         foreach (Player player in raid.Players) player.Connect();
         Load(raid, host, first, second);
@@ -132,6 +135,43 @@ internal static class Program
         if (!host.HeightsFit(0.9f)) Report(false, "the headless's cloud heights were rolled for the loading weather");
     }
 
+    // Not everyone has CloudSix: those who do share the host's clouds, the others must not get a packet they don't know
+    private static void FriendWithout()
+    {
+        var raid = new Raid("a friend without CloudSix", 0f);
+        Player host = raid.Add("host"), with = raid.Add("client"), without = raid.Add("client without CloudSix");
+        foreach (Player player in raid.Players) player.Connect();
+        Load(raid, host, with, without);
+        raid.Run(60f);
+        raid.Check(host, with);
+        raid.CheckUnknown(0);
+    }
+
+    private static void HostWithout()
+    {
+        var raid = new Raid("a host without CloudSix", 0f);
+        Player host = raid.Add("host without CloudSix"), first = raid.Add("client"), second = raid.Add("client");
+        foreach (Player player in raid.Players) player.Connect();
+        Load(raid, host, first, second);
+        raid.Run(60f);
+        raid.CheckUnknown(0);
+        Report(first.HeightsFit(-0.8f) && second.HeightsFit(-0.8f), "a host without CloudSix: the clients' clouds are their own, for the raid's weather");
+    }
+
+    // The older version's question is a packet that FIKA passes on: it gets its answer, but the friend without CloudSix gets the packet
+    private static void OlderFriend()
+    {
+        var raid = new Raid("a friend with CloudSix 4.0.6", 0f);
+        Player host = raid.Add("host"), older = raid.Add("client"), without = raid.Add("client without CloudSix");
+        foreach (Player player in raid.Players) player.Connect();
+        raid.Drop = (from, data) => from == older && data[1] != 0;   // it doesn't ask the new way
+        Load(raid, host, older, without);
+        older.AskLikeBefore();
+        raid.Run(60f);
+        raid.Check(host, older);
+        raid.CheckUnknown(1);
+    }
+
     private static void Report(bool good, string text)
     {
         if (!good) _bad++;
@@ -143,12 +183,14 @@ internal static class Program
         public readonly List<Player> Players = new List<Player>();
         private readonly string _name;
         private readonly float _lost;
-        private readonly Random _random = new Random(3);
+        private readonly Random _random;
         private readonly List<(float at, Player to, Player from, byte[] data)> _onTheWay = new List<(float, Player, Player, byte[])>();
         private float _time = 100f;
+        public Func<Player, byte[], bool> Drop = (from, data) => false;
 
-        public Raid(string name, float lost)
+        public Raid(string name, float lost, int luck = 3)
         {
+            _random = new Random(luck);
             _name = name;
             _lost = lost;
         }
@@ -157,8 +199,9 @@ internal static class Program
         {
             var player = new Player(role, Players.Count + 1, (from, data, reliable, to) =>
             {
-                if (!reliable && _random.NextSingle() < _lost) return;
-                foreach (Player target in Players.Where(one => from.IsHost ? !one.IsHost && (to == 0 || one.Number == to) : one.IsHost))
+                if (!reliable && _random.NextSingle() < _lost || Drop(from, data)) return;
+                // to: 0 everyone, a number one player, a negative one everyone but that player
+                foreach (Player target in Players.Where(one => from.IsHost ? !one.IsHost && (to <= 0 ? one.Number != -to : one.Number == to) : one.IsHost))
                     _onTheWay.Add((_time + 0.06f, target, from, data));
             });
             Players.Add(player);
@@ -176,6 +219,12 @@ internal static class Program
                 }
                 foreach (Player player in Players) player.Frame(_time, FrameTime);
             }
+        }
+
+        public void CheckUnknown(int expected)
+        {
+            int[] unknown = Players.Select(player => player.Unknown()).ToArray();
+            Report(unknown.Sum() == expected, $"{_name}: {string.Join(" / ", unknown)} packets that a PC didn't know ({expected} expected)");
         }
 
         public void Check(Player host, params Player[] clients)
@@ -205,7 +254,7 @@ internal static class Program
         public Player(string role, int number, Action<Player, byte[], bool, int> send)
         {
             Number = number;
-            IsHost = role != "client";
+            IsHost = !role.StartsWith("client");
             Assembly own = new AssemblyLoadContext("player " + number).LoadFromAssemblyPath(typeof(Program).Assembly.Location);
             _stage = own.GetType("StandIns.Stage");
             Call("SetUp", role, number, (Action<byte[], bool, int>)((data, reliable, to) => send(this, data, reliable, to)));
@@ -222,6 +271,8 @@ internal static class Program
         public float[] Clouds() => (float[])Call("Clouds");
         public float JumpAfterStart() => (float)Call("JumpAfterStart");
         public int Asked() => (int)Call("Asked");
+        public int Unknown() => (int)Call("Unknown");
+        public void AskLikeBefore() => Call("AskLikeBefore");
         public string[] Errors() => (string[])Call("Errors");
         public bool HeightsFit(float cloudiness) => (bool)Call("HeightsFit", cloudiness);
     }

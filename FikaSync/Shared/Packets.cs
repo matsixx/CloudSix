@@ -42,9 +42,8 @@ namespace CloudSixFikaSync
         }
     }
 
-    // Client -> host: "my clouds just spawned, send me the current authoritative state" so a joiner
-    // locks immediately instead of waiting up to one heartbeat for the periodic broadcast. No payload —
-    // the sender is identified by the NetPeer FIKA hands the server-side handler.
+    // Client -> host: "my clouds just spawned, send me yours", from a client with an older version of this
+    // add-on (now: CloudQuestion). No payload — the sender is the NetPeer FIKA hands the server-side handler.
     internal struct CloudStateRequestPacket : INetSerializable
     {
         public void Serialize(NetDataWriter writer) { }

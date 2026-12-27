@@ -6,14 +6,16 @@
 // but WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
 // See LICENSE.txt for the full license, or <https://www.gnu.org/licenses/>.
 
+using System.Runtime.CompilerServices;
 using BepInEx;
+using BepInEx.Bootstrap;
 using BepInEx.Logging;
-using CloudSix.Source;
+using HarmonyLib;
 
 namespace CloudSixFikaSync
 {
     [BepInPlugin("com.matsix.cloudsix.fikasync", "CloudSix FIKA Sync", ModVersion.Text)]
-    [BepInDependency("com.fika.core", BepInDependency.DependencyFlags.HardDependency)]
+    [BepInDependency("com.fika.core", BepInDependency.DependencyFlags.SoftDependency)]
     [BepInDependency("com.matsix.cloudsix", BepInDependency.DependencyFlags.HardDependency)]
     public class CloudFikaSyncPlugin : BaseUnityPlugin
     {
@@ -22,7 +24,20 @@ namespace CloudSixFikaSync
         private void Awake()
         {
             Log = Logger;
-            CustomCloudController.heightsFollowStartWeather = false;
+            if (!Chainloader.PluginInfos.ContainsKey("com.fika.core"))
+            {
+                enabled = false;   // no Update
+                Log.LogInfo("No FIKA here, nothing to sync.");
+                return;
+            }
+            StartSync();
+        }
+
+        // A method of its own: without FIKA nothing that names its types may run
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static void StartSync()
+        {
+            new Harmony("com.matsix.cloudsix.fikasync").CreateClassProcessor(typeof(HostHearsQuestion)).Patch();
             CloudFikaSync.Init();
             Log.LogInfo("CloudSix FIKA Sync loaded.");
         }

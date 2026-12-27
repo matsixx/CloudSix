@@ -16,6 +16,7 @@
 
   <!-- References come from an SPT 5.0 install with FIKA that was started once (BepInEx\interop is made on the first start). -->
   <ItemGroup>
+    <Reference Include="$(LoaderFolder)\0Harmony.dll" Private="false" />
     <Reference Include="$(LoaderFolder)\BepInEx.Core.dll" Private="false" />
     <Reference Include="$(LoaderFolder)\BepInEx.Unity.IL2CPP.dll" Private="false" />
     <Reference Include="$(LoaderFolder)\Il2CppInterop.Runtime.dll" Private="false" />

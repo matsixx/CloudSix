@@ -19,7 +19,7 @@ namespace CloudSix.Source
         public static float NightAmbientMultiplier = 0.2f;
         public Gradient ambientGradient;
 
-        // CloudSix-FikaSync sends the clients the host's cloud heights once: with it they stay as first rolled.
+        // CloudSix-FikaSync sends the clients the host's cloud heights once: from then on they stay.
         public static bool heightsFollowStartWeather = true;
 
         // ===== Ground lighting override (scene light + ambient from OUR atmosphere) =====

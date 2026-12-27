@@ -41,12 +41,13 @@ My main focus with these clouds was keeping them visually stable and very optimi
 1. Extract the release for your SPT version into your SPT folder. You should end up with:
    ```
    BepInEx/plugins/CloudSix/CloudSix.dll
+   BepInEx/plugins/CloudSix/CloudSix-FikaSync.dll
    BepInEx/plugins/CloudSix/Assets/volumetricclouds
    ```
 2. Launch the game.
 
-**Co-op with FIKA:** put the `CloudSix-FikaSync.dll` for your SPT version next to `CloudSix.dll`, and everyone sees the host's clouds.
-Every player and a headless host need the same `CloudSix.dll` and the same `CloudSix-FikaSync.dll`. Without FIKA leave it out.
+**Co-op with FIKA:** everyone who has CloudSix sees the host's clouds, as long as the host (or the headless) has CloudSix too. Everyone
+who has it needs the same version. Friends without CloudSix can play along. Without FIKA, `CloudSix-FikaSync.dll` does nothing.
 
 ## Building from source
 
