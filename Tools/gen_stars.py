@@ -1,4 +1,4 @@
-# Writes Data/stars.bin (embedded in the DLL) from the Yale Bright Star Catalogue, 5th revised edition
+# Writes Shared/Data/stars.bin (embedded in the DLL) from the Yale Bright Star Catalogue, 5th revised edition
 # (Hoffleit & Warren 1991): python -I Tools/gen_stars.py <bsc5.dat.gz> <stars.bin>
 # Per star, 12 bytes little-endian: RA, Dec (J2000 radians, float32), V magnitude x 100 (int16), colour (index into the table).
 # File: int32 star count, int32 colour count, colours (rgb bytes), stars sorted bright to faint.

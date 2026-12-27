@@ -3,9 +3,13 @@ Microsoft Visual Studio Solution File, Format Version 12.00
 # Visual Studio Version 17
 VisualStudioVersion = 17.10.34928.147
 MinimumVisualStudioVersion = 10.0.40219.1
-Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "CloudSix", "CloudSix.csproj", "{9076ADE2-F4EE-4B5D-B9A6-29A054CF0A7E}"
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "CloudSix.SPT41", "SPT41\CloudSix.SPT41.csproj", "{9076ADE2-F4EE-4B5D-B9A6-29A054CF0A7E}"
 EndProject
-Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "CloudSix-FikaSync", "FikaSync\CloudSixFikaSync.csproj", "{5B7AB2CE-07C3-47ED-BA07-78E7B5744563}"
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "CloudSix.SPT50", "SPT50\CloudSix.SPT50.csproj", "{E5C0A2B7-6D1F-4B0C-9A53-7C41D8F2B6E9}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "CloudSix-FikaSync.SPT41", "FikaSync\SPT41\CloudSixFikaSync.SPT41.csproj", "{5B7AB2CE-07C3-47ED-BA07-78E7B5744563}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "CloudSix-FikaSync.SPT50", "FikaSync\SPT50\CloudSixFikaSync.SPT50.csproj", "{3D8E4A51-92C7-4F6E-8B1D-5A0C7E93F2D4}"
 EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
@@ -17,10 +21,18 @@ Global
 		{9076ADE2-F4EE-4B5D-B9A6-29A054CF0A7E}.Debug|Any CPU.Build.0 = Debug|Any CPU
 		{9076ADE2-F4EE-4B5D-B9A6-29A054CF0A7E}.Release|Any CPU.ActiveCfg = Release|Any CPU
 		{9076ADE2-F4EE-4B5D-B9A6-29A054CF0A7E}.Release|Any CPU.Build.0 = Release|Any CPU
+		{E5C0A2B7-6D1F-4B0C-9A53-7C41D8F2B6E9}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{E5C0A2B7-6D1F-4B0C-9A53-7C41D8F2B6E9}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{E5C0A2B7-6D1F-4B0C-9A53-7C41D8F2B6E9}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{E5C0A2B7-6D1F-4B0C-9A53-7C41D8F2B6E9}.Release|Any CPU.Build.0 = Release|Any CPU
 		{5B7AB2CE-07C3-47ED-BA07-78E7B5744563}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
 		{5B7AB2CE-07C3-47ED-BA07-78E7B5744563}.Debug|Any CPU.Build.0 = Debug|Any CPU
 		{5B7AB2CE-07C3-47ED-BA07-78E7B5744563}.Release|Any CPU.ActiveCfg = Release|Any CPU
 		{5B7AB2CE-07C3-47ED-BA07-78E7B5744563}.Release|Any CPU.Build.0 = Release|Any CPU
+		{3D8E4A51-92C7-4F6E-8B1D-5A0C7E93F2D4}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{3D8E4A51-92C7-4F6E-8B1D-5A0C7E93F2D4}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{3D8E4A51-92C7-4F6E-8B1D-5A0C7E93F2D4}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{3D8E4A51-92C7-4F6E-8B1D-5A0C7E93F2D4}.Release|Any CPU.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE

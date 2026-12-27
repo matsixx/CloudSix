@@ -1,0 +1,50 @@
+<Project>
+
+  <!-- CloudSix-FikaSync.dll, the add-on for FIKA co-op: the host is the authority and sends its clouds, the clients take them,
+       so everyone sees the same sky. A DLL of its own, for both projects here (SPT41 and SPT50): this file stands in for the
+       props file above. The version numbers stand only here: SPT 5.0 has its own major version.
+
+       It needs CloudSix (reads and writes its cloud state, see AssemblyInfo.cs there) and FIKA, and only loads with both.
+       CloudSix itself references nothing here, so solo players are unaffected. -->
+  <PropertyGroup>
+    <ModVersion>2.0.0</ModVersion>
+    <ModVersion Condition="$(MSBuildProjectDirectory.EndsWith('SPT41'))">1.0.1</ModVersion>
+    <AssemblyName>CloudSix-FikaSync</AssemblyName>
+    <RootNamespace>CloudSixFikaSync</RootNamespace>
+    <Version>$(ModVersion)</Version>
+    <Authors>matsix</Authors>
+    <Copyright>Copyright (C) 2026 matsix. Licensed under the GNU GPL v3.</Copyright>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <LangVersion>latest</LangVersion>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <Deterministic>true</Deterministic>
+    <DebugType>pdbonly</DebugType>
+    <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
+    <GenerateDependencyFile>false</GenerateDependencyFile>
+    <!-- true copies the DLL into the game after the build -->
+    <DeployMod>false</DeployMod>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Include="$(MSBuildThisFileDirectory)Shared\**\*.cs" LinkBase="Shared" />
+  </ItemGroup>
+
+  <!-- ModVersion.Text for the plugin attribute -->
+  <Target Name="WriteModVersion" BeforeTargets="BeforeCompile;CoreCompile">
+    <PropertyGroup>
+      <ModVersionFile>$(IntermediateOutputPath)ModVersion.cs</ModVersionFile>
+    </PropertyGroup>
+    <WriteLinesToFile File="$(ModVersionFile)" Overwrite="true" WriteOnlyWhenDifferent="true"
+                      Lines="namespace $(RootNamespace) { internal static class ModVersion { public const string Text = &quot;$(ModVersion)&quot;%3B } }" />
+    <ItemGroup>
+      <Compile Include="$(ModVersionFile)" />
+    </ItemGroup>
+  </Target>
+
+  <Target Name="DeployToGame" AfterTargets="Build" Condition="'$(DeployMod)' == 'true' And Exists('$(GameFolder)\BepInEx\plugins\CloudSix')">
+    <Copy SourceFiles="$(TargetPath)" DestinationFolder="$(GameFolder)\BepInEx\plugins\CloudSix" />
+    <Message Importance="high" Text="==&gt; CloudSix-FikaSync.dll deployed to $(GameFolder)\BepInEx\plugins\CloudSix" />
+  </Target>
+
+</Project>

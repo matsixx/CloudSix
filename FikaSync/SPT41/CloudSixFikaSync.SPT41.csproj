@@ -1,0 +1,27 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- SPT 4.1 -->
+  <PropertyGroup>
+    <TargetFramework>netstandard2.1</TargetFramework>
+    <DefineConstants>$(DefineConstants);SPT41</DefineConstants>
+    <OutputPath>..\..\bin\$(Configuration)\SPT41-FikaSync\</OutputPath>
+    <GameFolder>F:\SPT4.1</GameFolder>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\SPT41\CloudSix.SPT41.csproj" Private="false" />
+  </ItemGroup>
+
+  <!-- From libs/ (Fika.Core there is the publicized one). -->
+  <ItemGroup>
+    <Reference Include="..\..\libs\BepInEx.dll" Private="false" />
+    <Reference Include="..\..\libs\Assembly-CSharp.dll" Private="false" />
+    <Reference Include="..\..\libs\Assembly-CSharp-firstpass.dll" Private="false" />
+    <Reference Include="..\..\libs\Comfort.dll" Private="false" />
+    <Reference Include="..\..\libs\Comfort.Unity.dll" Private="false" />
+    <Reference Include="..\..\libs\Fika.Core.dll" Private="false" />
+    <Reference Include="..\..\libs\UnityEngine.dll" Private="false" />
+    <Reference Include="..\..\libs\UnityEngine.CoreModule.dll" Private="false" />
+  </ItemGroup>
+
+</Project>

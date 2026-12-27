@@ -1,0 +1,23 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Tests CloudSix-FikaSync for SPT 5.0 without the game. See Program.cs.
+       -p:Rules=SPT41 builds it with 4.1's rules instead, to see what goes wrong with them on 5.0's clouds; with
+       -p:HeightsStay=true too the clouds keep their first heights, as in 4.1 (the map transfer and a headless that rolls clouds itself go wrong then). -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <Nullable>disable</Nullable>
+    <LangVersion>latest</LangVersion>
+    <Rules>SPT50</Rules>
+    <NoWarn>$(NoWarn);CS0649;CS0169</NoWarn>
+    <DefineConstants Condition="'$(HeightsStay)' == 'true'">$(DefineConstants);HEIGHTS_STAY</DefineConstants>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Include="..\..\FikaSync\Shared\*.cs" LinkBase="Sync" />
+    <Compile Include="..\..\FikaSync\$(Rules)\CloudFikaSync.cs" LinkBase="Sync" />
+    <Compile Include="..\..\FikaSync\SPT50\GameTypes.cs;..\..\SPT50\Source\Mathf.cs" LinkBase="Sync" />
+  </ItemGroup>
+
+</Project>

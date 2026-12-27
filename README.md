@@ -22,6 +22,8 @@ My main focus with these clouds was keeping them visually stable and very optimi
 - High clouds shaped from real ones: hooked streaks, long bands, ripples and a thin veil with halos
 - Altocumulus: fields of small 3D puffs between the main and the high clouds
 - Every raid rolls its own high clouds and altocumulus, about as often as weather stations report them, and they slowly come and go while you play
+- The light on the ground follows the clouds you see: with lower densities an overcast day gets brighter too
+- An on/off switch in the settings that also works in the middle of a raid
 
 **Night sky sources:**
 - Stars: Yale Bright Star Catalogue, 5th revised edition (Hoffleit & Warren, 1991)
@@ -29,6 +31,47 @@ My main focus with these clouds was keeping them visually stable and very optimi
 - Planets: orbits from Paul Schlyter's "How to compute planetary positions"
 
 **High cloud and altocumulus shapes:** taken from photographs by John Robert McPherson (CC0, Wikimedia Commons). Thank you!
+
+## Requirements
+
+- SPT 4.1 or SPT 5.0. Each has its own download.
+
+## Install
+
+1. Extract the release for your SPT version into your SPT folder. You should end up with:
+   ```
+   BepInEx/plugins/CloudSix/CloudSix.dll
+   BepInEx/plugins/CloudSix/Assets/volumetricclouds
+   ```
+2. Launch the game.
+
+**Co-op with FIKA:** put the `CloudSix-FikaSync.dll` for your SPT version next to `CloudSix.dll`, and everyone sees the host's clouds.
+Every player and a headless host need the same `CloudSix.dll` and the same `CloudSix-FikaSync.dll`. Without FIKA leave it out.
+
+## Building from source
+
+```sh
+dotnet build CloudSix.sln -c Release
+```
+
+This builds both versions: `bin/Release/SPT41/CloudSix.dll` and `bin/Release/SPT50/CloudSix.dll`. `Shared` holds the code
+both use, `SPT41` and `SPT50` what differs. Nothing is copied into a game unless you add `-p:DeployMod=true`.
+
+`FikaSync` is the add-on for FIKA co-op, split the same way: `bin/Release/SPT41-FikaSync/CloudSix-FikaSync.dll` and
+`bin/Release/SPT50-FikaSync/CloudSix-FikaSync.dll`. `Tools/FikaSyncTest` tests it without the game.
+
+The SPT 5.0 project reads its references from the SPT 5.0 folder set as `GameFolder` in `SPT50/CloudSix.SPT50.csproj`. Start
+that game once first. `FikaSync` also needs FIKA installed there.
+
+The SPT 4.1 project references the game's DLLs from a local `libs/` folder that isn't in the repository. Copy these
+into it from your SPT install:
+
+- From `EscapeFromTarkov_Data/Managed`: `Assembly-CSharp.dll`, `Comfort.dll`, `Comfort.Unity.dll`, `Newtonsoft.Json.dll`, `Sirenix.Serialization.dll`, `UnityEngine.dll` and the `UnityEngine.*.dll` files named in `SPT41/CloudSix.SPT41.csproj`
+- From `BepInEx/core`: `0Harmony.dll`, `BepInEx.dll`
+- From `BepInEx/plugins/spt`: `spt-common.dll`, `spt-reflection.dll`
+- For `FikaSync` also `Assembly-CSharp-firstpass.dll` (`EscapeFromTarkov_Data/Managed`) and FIKA's `Fika.Core.dll`
+
+The cloud shaders ship compiled in the `volumetricclouds` bundle in each release. Their source isn't part of this repository.
 
 ## License
 
