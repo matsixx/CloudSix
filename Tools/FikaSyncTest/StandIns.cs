@@ -40,7 +40,7 @@ namespace StandIns
             Synced = !role.EndsWith("without CloudSix");
             FikaBackendUtils.IsServer = !role.StartsWith("client");
             FikaBackendUtils.IsHeadless = role == "headless";
-            CloudSixFikaSync.CloudFikaSyncPlugin.Log = new Log(Problems);
+            CloudSixFikaSync.CloudFikaSyncCore.Log = new Log(Problems);
             if (Synced) CloudSixFikaSync.CloudFikaSync.Init();
         }
 
@@ -161,7 +161,7 @@ namespace StandIns
 
 namespace CloudSixFikaSync
 {
-    internal static class CloudFikaSyncPlugin
+    internal static class CloudFikaSyncCore
     {
         public static StandIns.Log Log;
     }

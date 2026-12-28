@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- SPT 5.0, FIKA 3.0 -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <DisableTransitiveProjectReferences>true</DisableTransitiveProjectReferences>
+    <OutputPath>..\..\..\bin\$(Configuration)\SPT50-FikaSync\</OutputPath>
+    <GameFolder>F:\SPT5.0</GameFolder>
+    <LoaderFolder>$(GameFolder)\BepInEx\core</LoaderFolder>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\SPT50\CloudSixFikaSync.SPT50.csproj" Private="false" />
+    <Reference Include="$(LoaderFolder)\BepInEx.Core.dll" Private="false" />
+    <Reference Include="$(LoaderFolder)\BepInEx.Unity.IL2CPP.dll" Private="false" />
+    <Reference Include="$(LoaderFolder)\Il2CppInterop.Runtime.dll" Private="false" />
+    <Reference Include="$(LoaderFolder)\SemanticVersioning.dll" Private="false" />
+  </ItemGroup>
+
+</Project>

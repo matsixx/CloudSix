@@ -1,15 +1,20 @@
 <Project>
 
-  <!-- CloudSix-FikaSync.dll, the add-on for FIKA co-op: the host is the authority and sends its clouds, the clients take them,
-       so everyone sees the same sky. A DLL of its own, for both projects here (SPT41 and SPT50): this file stands in for the
-       props file above. The version numbers stand only here: SPT 5.0 has its own major version.
+  <!-- The add-on for FIKA co-op: the host is the authority and sends its clouds, the clients take them, so everyone sees the same
+       sky. Two DLLs for each SPT version, and this file stands in for the props file above. The version numbers stand only here:
+       SPT 5.0 has its own major version.
 
-       It needs CloudSix (reads and writes its cloud state, see AssemblyInfo.cs there) and comes in its zip. Without FIKA it does
-       nothing. CloudSix itself references nothing here. -->
+       CloudSix-FikaSync.dll (Plugin) is a small plugin that is loaded for everyone. It starts CloudSix-FikaSync.Core.dll (Shared +
+       SPT41 or SPT50), where everything is, only with FIKA installed: without it no DLL with FIKA's types may be loaded.
+
+       Both need CloudSix (the Core DLL reads and writes its cloud state, see AssemblyInfo.cs there) and come in its zip. CloudSix
+       itself references nothing here. -->
   <PropertyGroup>
-    <ModVersion>2.0.0</ModVersion>
-    <ModVersion Condition="$(MSBuildProjectDirectory.EndsWith('SPT41'))">1.0.1</ModVersion>
-    <AssemblyName>CloudSix-FikaSync</AssemblyName>
+    <ModVersion>2.0.1</ModVersion>
+    <ModVersion Condition="$(MSBuildProjectDirectory.EndsWith('SPT41'))">1.0.2</ModVersion>
+    <StartsTheSync>$(MSBuildProjectName.Contains('.Plugin.'))</StartsTheSync>
+    <AssemblyName>CloudSix-FikaSync.Core</AssemblyName>
+    <AssemblyName Condition="$(StartsTheSync)">CloudSix-FikaSync</AssemblyName>
     <RootNamespace>CloudSixFikaSync</RootNamespace>
     <Version>$(ModVersion)</Version>
     <Authors>matsix</Authors>
@@ -26,7 +31,7 @@
     <DeployMod>false</DeployMod>
   </PropertyGroup>
 
-  <ItemGroup>
+  <ItemGroup Condition="!$(StartsTheSync)">
     <Compile Include="$(MSBuildThisFileDirectory)Shared\**\*.cs" LinkBase="Shared" />
   </ItemGroup>
 
@@ -44,7 +49,7 @@
 
   <Target Name="DeployToGame" AfterTargets="Build" Condition="'$(DeployMod)' == 'true' And Exists('$(GameFolder)\BepInEx\plugins\CloudSix')">
     <Copy SourceFiles="$(TargetPath)" DestinationFolder="$(GameFolder)\BepInEx\plugins\CloudSix" />
-    <Message Importance="high" Text="==&gt; CloudSix-FikaSync.dll deployed to $(GameFolder)\BepInEx\plugins\CloudSix" />
+    <Message Importance="high" Text="==&gt; $(AssemblyName).dll deployed to $(GameFolder)\BepInEx\plugins\CloudSix" />
   </Target>
 
 </Project>

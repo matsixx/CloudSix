@@ -6,58 +6,42 @@
 // but WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
 // See LICENSE.txt for the full license, or <https://www.gnu.org/licenses/>.
 
-using BepInEx;
-using BepInEx.Logging;
-using BepInEx.Unity.IL2CPP;
-using HarmonyLib;
-using System;
+using System.IO;
 using System.Runtime.CompilerServices;
-using UnityEngine;
+using BepInEx;
+using BepInEx.Unity.IL2CPP;
 
 namespace CloudSixFikaSync
 {
+    // The plugin only looks whether FIKA is there and then starts the sync in CloudSix-FikaSync.Core.dll. Nothing here may name one of
+    // FIKA's types, not even in a field or an attribute: this DLL is also loaded without FIKA, and the game's JSON library and other
+    // mods go through all types of every loaded DLL. BepInEx leaves the Core DLL alone, because there is no plugin in it.
     [BepInPlugin("com.matsix.cloudsix.fikasync", "CloudSix FIKA Sync", ModVersion.Text)]
     [BepInDependency("com.fika.core", BepInDependency.DependencyFlags.SoftDependency)]
     [BepInDependency("com.matsix.cloudsix", BepInDependency.DependencyFlags.HardDependency)]
     public class CloudFikaSyncPlugin : BasePlugin
     {
-        public static new ManualLogSource Log;
+        private const string CoreFile = "CloudSix-FikaSync.Core.dll";
 
         public override void Load()
         {
-            Log = base.Log;
             if (!IL2CPPChainloader.Instance.Plugins.ContainsKey("com.fika.core"))
             {
                 Log.LogInfo("No FIKA here, nothing to sync.");
                 return;
             }
+            if (!File.Exists(Path.Combine(Path.GetDirectoryName(typeof(CloudFikaSyncPlugin).Assembly.Location), CoreFile)))
+            {
+                string problem = $"{CoreFile} is missing next to CloudSix-FikaSync.dll: copy both, or everyone in co-op sees other clouds";
+                Log.LogError(problem);
+                IL2CPPChainloader.Instance.DependencyErrors.Add(problem);
+                return;
+            }
             StartSync();
         }
 
-        // A method of its own: without FIKA nothing that names its types may run
+        // A method of its own: the Core DLL is loaded when this is first called
         [MethodImpl(MethodImplOptions.NoInlining)]
-        private void StartSync()
-        {
-            new Harmony("com.matsix.cloudsix.fikasync").CreateClassProcessor(typeof(HostHearsQuestion)).Patch();
-            CloudFikaSync.Init();
-            AddComponent<CloudFikaSyncLoop>();
-            Log.LogInfo("CloudSix FIKA Sync loaded.");
-        }
-    }
-
-    public class CloudFikaSyncLoop : MonoBehaviour
-    {
-        private bool _tickErr;
-
-        public CloudFikaSyncLoop(IntPtr pointer) : base(pointer) { }
-
-        private void Update()
-        {
-            try { CloudFikaSync.Tick(); }
-            catch (Exception e)
-            {
-                if (!_tickErr) { _tickErr = true; CloudFikaSyncPlugin.Log.LogError($"[CloudSix-FikaSync] tick error: {e}"); }
-            }
-        }
+        private void StartSync() => CloudFikaSyncCore.Start(this, Log);
     }
 }

@@ -42,12 +42,13 @@ My main focus with these clouds was keeping them visually stable and very optimi
    ```
    BepInEx/plugins/CloudSix/CloudSix.dll
    BepInEx/plugins/CloudSix/CloudSix-FikaSync.dll
+   BepInEx/plugins/CloudSix/CloudSix-FikaSync.Core.dll
    BepInEx/plugins/CloudSix/Assets/volumetricclouds
    ```
 2. Launch the game.
 
 **Co-op with FIKA:** everyone who has CloudSix sees the host's clouds, as long as the host (or the headless) has CloudSix too. Everyone
-who has it needs the same version. Friends without CloudSix can play along. Without FIKA, `CloudSix-FikaSync.dll` does nothing.
+who has it needs the same version. Friends without CloudSix can play along. Without FIKA, the two `CloudSix-FikaSync` files do nothing.
 
 ## Building from source
 
@@ -58,8 +59,9 @@ dotnet build CloudSix.sln -c Release
 This builds both versions: `bin/Release/SPT41/CloudSix.dll` and `bin/Release/SPT50/CloudSix.dll`. `Shared` holds the code
 both use, `SPT41` and `SPT50` what differs. Nothing is copied into a game unless you add `-p:DeployMod=true`.
 
-`FikaSync` is the add-on for FIKA co-op, split the same way: `bin/Release/SPT41-FikaSync/CloudSix-FikaSync.dll` and
-`bin/Release/SPT50-FikaSync/CloudSix-FikaSync.dll`. `Tools/FikaSyncTest` tests it without the game.
+`FikaSync` is the add-on for FIKA co-op, split the same way, in `bin/Release/SPT41-FikaSync` and `bin/Release/SPT50-FikaSync`:
+`CloudSix-FikaSync.Core.dll` does the work, and `CloudSix-FikaSync.dll` (`FikaSync/Plugin`) is the small plugin that starts it when
+FIKA is installed. `Tools/FikaSyncTest` tests it without the game.
 
 The SPT 5.0 project reads its references from the SPT 5.0 folder set as `GameFolder` in `SPT50/CloudSix.SPT50.csproj`. Start
 that game once first. `FikaSync` also needs FIKA installed there.

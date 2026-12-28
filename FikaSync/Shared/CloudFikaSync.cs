@@ -66,7 +66,7 @@ namespace CloudSixFikaSync
             _firstBroadcastLogged = false;
             _askers.Clear();
             CloudsAreShared(false);
-            CloudFikaSyncPlugin.Log.LogInfo(
+            CloudFikaSyncCore.Log.LogInfo(
                 $"[CloudSix-FikaSync] raid net manager up — role: {(ev.Manager is FikaServer ? (FikaBackendUtils.IsHeadless ? "HEADLESS host (authority, weather-driven)" : "host (authority)") : "client")}");
 
             if (ev.Manager is FikaServer server)
@@ -110,7 +110,7 @@ namespace CloudSixFikaSync
                     if (_askers.Count > 0 && (!_firstBroadcastLogged || verboseLogging))
                     {
                         _firstBroadcastLogged = true;
-                        CloudFikaSyncPlugin.Log.LogInfo(
+                        CloudFikaSyncCore.Log.LogInfo(
                             $"[CloudSix-FikaSync] sending cloud state to {_askers.Count} player(s) — windDir={p.WindDir} windOffset={p.WindOffset} macroOffset={p.MacroOffset} macroEvolution={p.MacroEvolution} height={p.BottomHeight}-{p.TopHeight}");
                     }
                 }
@@ -125,7 +125,7 @@ namespace CloudSixFikaSync
                     _requested = true;
                     _hasTarget = false;
                     CloudQuestion.Ask();
-                    CloudFikaSyncPlugin.Log.LogInfo("[CloudSix-FikaSync] clouds up — asked the host for its clouds (no answer: it runs without CloudSix)");
+                    CloudFikaSyncCore.Log.LogInfo("[CloudSix-FikaSync] clouds up — asked the host for its clouds (no answer: it runs without CloudSix)");
                 }
             }
         }
@@ -240,7 +240,7 @@ namespace CloudSixFikaSync
                 if (_hasTarget)
                 {
                     if (verboseLogging)
-                        CloudFikaSyncPlugin.Log.LogInfo(
+                        CloudFikaSyncCore.Log.LogInfo(
                             $"[CloudSix-FikaSync] ignoring heartbeat (already synced) — drift windOffset={p.WindOffset - CustomCloudController.windOffset}");
                     return;
                 }
@@ -253,7 +253,7 @@ namespace CloudSixFikaSync
                 CustomCloudController.cloudTopHeight = p.TopHeight;
                 _hasTarget = true;
                 CloudsAreShared(true);
-                CloudFikaSyncPlugin.Log.LogInfo(
+                CloudFikaSyncCore.Log.LogInfo(
                     $"[CloudSix-FikaSync] locked to host cloud state — windDir={p.WindDir} windOffset={p.WindOffset}");
             }
             catch (Exception e) { LogOnce(ref _err, "state recv", e); }
@@ -267,7 +267,7 @@ namespace CloudSixFikaSync
             if (latch)
                 return;
             latch = true;
-            CloudFikaSyncPlugin.Log.LogError($"[CloudSix-FikaSync] {what} error: {e}");
+            CloudFikaSyncCore.Log.LogError($"[CloudSix-FikaSync] {what} error: {e}");
         }
     }
 }

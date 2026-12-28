@@ -2,8 +2,8 @@
 
   <!-- For both projects, SPT41 and SPT50. The version numbers stand only here: SPT 5.0 has its own major version. -->
   <PropertyGroup>
-    <ModVersion>5.0.0</ModVersion>
-    <ModVersion Condition="$(MSBuildProjectDirectory.EndsWith('SPT41'))">4.0.7</ModVersion>
+    <ModVersion>5.0.1</ModVersion>
+    <ModVersion Condition="$(MSBuildProjectDirectory.EndsWith('SPT41'))">4.0.8</ModVersion>
     <AssemblyName>CloudSix</AssemblyName>
     <RootNamespace>CloudSix</RootNamespace>
     <AssemblyVersion>$(ModVersion)</AssemblyVersion>

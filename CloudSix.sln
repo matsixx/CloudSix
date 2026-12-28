@@ -11,6 +11,10 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "CloudSix-FikaSync.SPT41", "
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "CloudSix-FikaSync.SPT50", "FikaSync\SPT50\CloudSixFikaSync.SPT50.csproj", "{3D8E4A51-92C7-4F6E-8B1D-5A0C7E93F2D4}"
 EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "CloudSix-FikaSync.Plugin.SPT41", "FikaSync\Plugin\SPT41\CloudSixFikaSync.Plugin.SPT41.csproj", "{6C1F9D52-7B38-4E0A-A2D4-91F3C75E4101}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "CloudSix-FikaSync.Plugin.SPT50", "FikaSync\Plugin\SPT50\CloudSixFikaSync.Plugin.SPT50.csproj", "{6C1F9D52-7B38-4E0A-A2D4-91F3C75E5001}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -29,10 +33,18 @@ Global
 		{5B7AB2CE-07C3-47ED-BA07-78E7B5744563}.Debug|Any CPU.Build.0 = Debug|Any CPU
 		{5B7AB2CE-07C3-47ED-BA07-78E7B5744563}.Release|Any CPU.ActiveCfg = Release|Any CPU
 		{5B7AB2CE-07C3-47ED-BA07-78E7B5744563}.Release|Any CPU.Build.0 = Release|Any CPU
+		{6C1F9D52-7B38-4E0A-A2D4-91F3C75E4101}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{6C1F9D52-7B38-4E0A-A2D4-91F3C75E4101}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{6C1F9D52-7B38-4E0A-A2D4-91F3C75E4101}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{6C1F9D52-7B38-4E0A-A2D4-91F3C75E4101}.Release|Any CPU.Build.0 = Release|Any CPU
 		{3D8E4A51-92C7-4F6E-8B1D-5A0C7E93F2D4}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
 		{3D8E4A51-92C7-4F6E-8B1D-5A0C7E93F2D4}.Debug|Any CPU.Build.0 = Debug|Any CPU
 		{3D8E4A51-92C7-4F6E-8B1D-5A0C7E93F2D4}.Release|Any CPU.ActiveCfg = Release|Any CPU
 		{3D8E4A51-92C7-4F6E-8B1D-5A0C7E93F2D4}.Release|Any CPU.Build.0 = Release|Any CPU
+		{6C1F9D52-7B38-4E0A-A2D4-91F3C75E5001}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{6C1F9D52-7B38-4E0A-A2D4-91F3C75E5001}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{6C1F9D52-7B38-4E0A-A2D4-91F3C75E5001}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{6C1F9D52-7B38-4E0A-A2D4-91F3C75E5001}.Release|Any CPU.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE
