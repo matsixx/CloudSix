@@ -21,7 +21,7 @@ My main focus with these clouds was keeping them visually stable and very optimi
 - The real night sky: 9,096 catalogued stars, the Milky Way and the naked-eye planets, placed for the raid's date and time
 - High clouds shaped from real ones: hooked streaks, long bands, ripples and a thin veil with halos
 - Altocumulus: fields of small 3D puffs between the main and the high clouds
-- Every raid rolls its own high clouds and altocumulus, about as often as weather stations report them, and they slowly come and go while you play
+- Every raid rolls its own high clouds and altocumulus - the high clouds about as often as weather stations report them, altocumulus half as often - and they slowly come and go while you play
 - The light on the ground follows the clouds you see: with lower densities an overcast day gets brighter too
 - An on/off switch in the settings that also works in the middle of a raid
 

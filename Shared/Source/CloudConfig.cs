@@ -255,25 +255,25 @@ namespace CloudSix.Source
 
             EyeAdaptation = config.Bind("Bonus", "Disable Eye Adaptation", false, "On = fixed exposure (World Exposure). Off = CloudSix eye adaptation: interiors and dark areas brighten, bright views dim, around World Exposure. It replaces the game's own, which metered the sky and crushed the image under the custom sky.");
 
-            WorldExposure = config.Bind("Bonus", "World Exposure", 0.5f,
+            WorldExposure = config.Bind("Bonus", "World Exposure", 1f,
                 new ConfigDescription("Brighten/darken the exposure of your view", new AcceptableValueRange<float>(0, 2)));
 
             // Eye adaptation (only when Disable Eye Adaptation is off)
-            EyeStrength = config.Bind("Eye Adaptation", "Adaptation Strength", 0.75f,
+            EyeStrength = config.Bind("Eye Adaptation", "Adaptation Strength", 0.5f,
                 new ConfigDescription("How much of a brightness difference the eye makes up for. 0 = none (fixed exposure), 1 = fully evens every view out to the same brightness. 0.5 brightens a room that is 4x darker than outdoors by 2x.", new AcceptableValueRange<float>(0f, 1f)));
             EyeMaxBrighten = config.Bind("Eye Adaptation", "Max Brighten Stops", 2f,
                 new ConfigDescription("The most the view may brighten in dark places, in stops (1 stop = 2x): 1 = up to twice as bright. It is only a limit: a view that is dark enough reaches it. The same at any hour, so a lamp-lit room looks the same at night as by day.", new AcceptableValueRange<float>(0f, 3f)));
-            NightLightLevel = config.Bind("Eye Adaptation", "Night Light", 0.5f,
+            NightLightLevel = config.Bind("Eye Adaptation", "Night Light", 0.8f,
                 new ConfigDescription("How bright the night is: moonlight, the night sky, moonlit clouds and stars together. 1 = as dark as the game makes it, 0.5 = half of that, 2 = twice that. It fades in as the sun's light goes. Lamps, fires and flashlights are not changed by it. Works with eye adaptation on or off.", new AcceptableValueRange<float>(0.1f, 2f)));
             EyeMaxDarken = config.Bind("Eye Adaptation", "Max Darken Stops", 1f,
                 new ConfigDescription("The most the view may dim when looking at something bright, in stops (1 stop = half).", new AcceptableValueRange<float>(0f, 3f)));
-            EyeSkyInfluence = config.Bind("Eye Adaptation", "Sky Influence", 1f,
+            EyeSkyInfluence = config.Bind("Eye Adaptation", "Sky Influence", 0.1f,
                 new ConfigDescription("How much the sky counts when measuring brightness, next to the ground and objects (1 = same as everything else, 0 = ignored). Low keeps the sky from dimming the whole view when you look up.", new AcceptableValueRange<float>(0f, 1f)));
             EyeSpeed = config.Bind("Eye Adaptation", "Adaptation Speed", 1f,
                 new ConfigDescription("How fast the eye adjusts. At 1 it dims in about a third of a second and brightens in about a second.", new AcceptableValueRange<float>(0.1f, 4f)));
             EyeLog = config.Bind("Eye Adaptation", "Log Eye Adaptation", false,
                 Adv("Write one line a second to the BepInEx log: measured brightness, sky share, and the exposure used. For tuning."));
-            EyeDaylight = config.Bind("Eye Adaptation", "Daylight Brightness", -1.5f,
+            EyeDaylight = config.Bind("Eye Adaptation", "Daylight Brightness", -4f,
                 new ConfigDescription("What the meter reads for an ordinary daytime outdoor view (log2 of luminance; -2 = clear sky mid-morning on Customs). Views this bright get exactly World Exposure; darker ones (interiors, dawn, dusk, night) brighten and brighter ones dim, by Adaptation Strength within the Max limits - the same view always gets the same exposure. It never changes by itself: type a value, or use Measure Daylight Brightness Now. Higher = everything that adapts is brighter, lower = darker.",
                     new AcceptableValueRange<float>(-6f, 2f)));
             EyeMeasureNow = config.Bind("Eye Adaptation", "Measure Daylight Brightness Now", false,
@@ -548,7 +548,7 @@ namespace CloudSix.Source
                 Adv("Soft halo strength around the mod's sun disc.", new AcceptableValueRange<float>(0f, 8f)));
             MoonDiscSize = config.Bind("Cloud Lighting", "Moon Disc Size (deg)", 2.2f,
                 Adv("Angular diameter of the mod's moon disc.", new AcceptableValueRange<float>(0.2f, 30f)));
-            MoonDiscBrightness = config.Bind("Cloud Lighting", "Moon Disc Brightness", 3f,
+            MoonDiscBrightness = config.Bind("Cloud Lighting", "Moon Disc Brightness", 1f,
                 Adv("Brightness of the mod's moon disc.", new AcceptableValueRange<float>(0f, 10f)));
             MoonDiscGlow = config.Bind("Cloud Lighting", "Moon Disc Glow", 0.02f,
                 Adv("Soft halo strength around the mod's moon disc.", new AcceptableValueRange<float>(0f, 8f)));
@@ -576,7 +576,7 @@ namespace CloudSix.Source
                     "Scatter is on until the sunlit tops read WHITE (with Multi-Octave Albedo ~0.9 the fill " +
                     "builds properly, so you shouldn't need it extreme; the near-sun silver lining clipping to " +
                     "white is correct, not a bug).", new AcceptableValueRange<float>(0f, 40f)));
-            MoonIntensity = config.Bind("Cloud Lighting", "Moon Intensity", 0.7f,
+            MoonIntensity = config.Bind("Cloud Lighting", "Moon Intensity", 0.3f,
                 Adv("The moon's brightness on the clouds at night. 1 = clouds facing a bright moon are about as bright as " +
                     "moonlit snow on the ground. Follows the moon's phase and height.", new AcceptableValueRange<float>(0f, 5f)));
             AtmHazeStrength = config.Bind("Cloud Horizon", "Haze Strength", 1f,
@@ -627,8 +627,8 @@ namespace CloudSix.Source
                 Adv("How bright the moon makes the high clouds, most of all close to it. 1 = as strong as in reality, which washes them out white against Tarkov's dark night sky.", new AcceptableValueRange<float>(0f, 1f)));
 
             // Altocumulus (advanced)
-            AltocumulusAmount = config.Bind("Altocumulus", "Amount", 1f,
-                Adv("How much altocumulus there is: the fields of small puffs below the high clouds. Every raid rolls its own (about 4 in 10 start with some), from loose patches to a sky full, and they slowly come and go while you play; this scales it. 0 = none.", new AcceptableValueRange<float>(0f, 2f)));
+            AltocumulusAmount = config.Bind("Altocumulus", "Amount", 0.7f,
+                Adv("How much altocumulus there is: the fields of small puffs below the high clouds. Every raid rolls its own (about 2 in 10 start with some), from loose patches to a sky full, and they slowly come and go while you play; this scales it. 0 = none.", new AcceptableValueRange<float>(0f, 2f)));
             AltocumulusHeight = config.Bind("Altocumulus", "Height", 5000f,
                 Adv("Altitude of the altocumulus in metres (above the main clouds, below the high clouds)", new AcceptableValueRange<float>(4500f, 7500f)));
             AltocumulusSize = config.Bind("Altocumulus", "Puff Spacing", 540f,
@@ -688,7 +688,7 @@ namespace CloudSix.Source
             AtmWeatherHaze = config.Bind("Sky", "Weather Haze Coupling", 1f,
                 Adv("How much cloud coverage thickens the sky's haze (adds Mie): overcast reads greyer, clear " +
                     "reads deep blue. 0 = sky ignores the weather.", new AcceptableValueRange<float>(0f, 4f)));
-            AtmMoonBrightness = config.Bind("Sky", "Moon Sky Glow", 0.01f,
+            AtmMoonBrightness = config.Bind("Sky", "Moon Sky Glow", 0.03f,
                 new ConfigDescription("Brightness of the moonlit night sky (the moon acts as a second light in " +
                     "the atmosphere, giving a dim blue glow). 0 = pitch-black moonless night.",
                     new AcceptableValueRange<float>(0f, 3f)));
@@ -700,11 +700,11 @@ namespace CloudSix.Source
                 "The real night sky, for the raid's date, time and place: 9,096 catalogued stars in their real " +
                 "places, brightness and colors, the Milky Way, and Mercury, Venus, Mars, Jupiter and Saturn. The " +
                 "North Star stands over the compass's north.");
-            StarBrightness = config.Bind("Sky", "Star Brightness", 1f,
+            StarBrightness = config.Bind("Sky", "Star Brightness", 0.3f,
                 new ConfigDescription("Brightness of the stars and planets.", new AcceptableValueRange<float>(0f, 5f)));
             StarTwinkle = config.Bind("Sky", "Star Twinkle", 0.4f,
                 Adv("How much the air makes stars flicker, low ones most (0 = steady stars). Planets stay steady.", new AcceptableValueRange<float>(0f, 1f)));
-            MilkyWay = config.Bind("Sky", "Milky Way", 0.1f,
+            MilkyWay = config.Bind("Sky", "Milky Way", 0.044f,
                 Adv("Brightness of the Milky Way (NASA's map of it). 0 = off.", new AcceptableValueRange<float>(0f, 1f)));
             AtmDebug = config.Bind("Sky", "Debug View", EAtmDebug.Off,
                 Adv("Diagnostic. SkyViewRaw = show the baked sky brightness amplified (a BLACK region here " +

@@ -263,8 +263,9 @@ namespace CloudSix.Source
         // The high clouds and the altocumulus have weather of their own, not the low clouds' - following their density put
         // full cirrus on every cloudy raid. Every raid rolls its own: none, or thin to thick, and which kinds. From there
         // they slowly come and go in stretches of real time, eased from one to the next, whatever the hour of the raid.
-        // The chances leave each in the sky as often as weather stations on land report it: altocumulus 32 % of the time,
-        // high clouds 45 % (Hahn & Warren 2007, NDP-026E, table 10).
+        // The chances leave the high clouds in the sky as often as weather stations on land report them, 45 % of the time
+        // (Hahn & Warren 2007, NDP-026E, table 10), and altocumulus half as often (there 32 %): a raid runs through two or
+        // three stretches, so with the real number most raids had some.
         private struct CloudStretches
         {
             public long Trait;         // which random numbers: 2 used
@@ -283,7 +284,7 @@ namespace CloudSix.Source
         private static readonly CloudStretches VeilStretches = new CloudStretches
             { Trait = 4, Minutes = HighCloudStretchMinutes, Chance = 0.45f, Least = 0.15f, Most = 0.8f, Skew = 1.3f };
         private static readonly CloudStretches AltocumulusStretches = new CloudStretches
-            { Trait = 6, Minutes = 25.0, Chance = 0.32f, Least = 0.25f, Most = 0.9f, Skew = 1f };
+            { Trait = 6, Minutes = 25.0, Chance = 0.16f, Least = 0.25f, Most = 0.9f, Skew = 1f };
         private const long BandsTrait = 8;
         private const long StreakTurnTrait = 9;
         private const long StartTrait = 10;
